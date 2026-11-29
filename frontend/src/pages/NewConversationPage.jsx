@@ -119,19 +119,19 @@ export const NewConversationPage = () => {
     <div className="min-h-screen bg-muted/25 pb-24">
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-xl px-4 py-7">
-        <div className="rounded-2xl border border-border/70 bg-card p-5 shadow-sm sm:p-7">
+        <div className="rounded-2xl border border-border/70 bg-card p-5 text-center shadow-sm sm:p-7">
           <p className="text-sm font-semibold text-primary">Новый разговор</p>
           <h1 className="mt-2 text-2xl font-bold">Как назовём разговор?</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
             <span className="block">Название — единственное</span>
             <span className="block">обязательное поле.</span>
           </p>
-          <label className="mt-6 block text-sm font-semibold" htmlFor="conversation-name">Название</label>
-          <Input id="conversation-name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(group)} maxLength={80} autoFocus className="mt-2 h-12" placeholder="Мама / Анна / Семья" />
+          <label className="mt-6 block text-center text-sm font-semibold" htmlFor="conversation-name">Название</label>
+          <Input id="conversation-name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(group)} maxLength={80} autoFocus className="mt-2 h-12 text-center" placeholder="Мама / Анна / Друзья" />
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <Button type="button" variant="outline" className="h-12 justify-start" onClick={handleThemes} disabled={creating}><CheckSquare className="mr-2 h-5 w-5" />Выбрать темы</Button>
-            <Button type="button" variant="outline" className="h-12 justify-start" onClick={handleInvite} disabled={creating}><UserPlus className="mr-2 h-5 w-5" />Пригласить участников</Button>
+            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleThemes} disabled={creating}><CheckSquare className="mr-2 h-5 w-5" />Выбрать темы</Button>
+            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleInvite} disabled={creating}><UserPlus className="mr-2 h-5 w-5" />Пригласить участников</Button>
           </div>
           <Button type="button" variant="outline" className="mt-6 h-12 w-full rounded-xl text-base" onClick={saveConversation} disabled={creating || !name.trim()}>
             <Save className="mr-2 h-5 w-5" />Сохранить

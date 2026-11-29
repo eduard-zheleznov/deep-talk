@@ -173,7 +173,7 @@ const GroupsPage = () => {
       <Dialog open={joinOpen} onOpenChange={setJoinOpen}>
         <DialogContent className="max-w-md max-h-[calc(100dvh-1rem)] overflow-y-auto top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
           <DialogHeader><DialogTitle>Присоединиться к разговору</DialogTitle><DialogDescription><span className="block">Введите код приглашения,</span><span className="block">который вам прислали.</span></DialogDescription></DialogHeader>
-          <form onSubmit={handleJoin} className="space-y-4"><Input value={inviteCode} onChange={(event) => setInviteCode(event.target.value.toUpperCase())} placeholder="Код приглашения" maxLength={8} autoCapitalize="characters" autoCorrect="off" autoComplete="one-time-code" className="h-12" autoFocus /><Button type="submit" className="h-12 w-full" disabled={joining || !inviteCode.trim()}>{joining ? 'Присоединяем…' : 'Присоединиться'}</Button></form>
+          <form onSubmit={handleJoin} className="space-y-4"><Input value={inviteCode} onChange={(event) => setInviteCode(event.target.value.toUpperCase())} placeholder="Код приглашения" maxLength={8} autoCapitalize="characters" autoCorrect="off" autoComplete="one-time-code" className="h-12 text-center" autoFocus /><Button type="submit" className="h-12 w-full" disabled={joining || !inviteCode.trim()}>{joining ? 'Присоединяем…' : 'Присоединиться'}</Button></form>
         </DialogContent>
       </Dialog>
 
