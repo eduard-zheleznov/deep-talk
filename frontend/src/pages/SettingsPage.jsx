@@ -30,7 +30,7 @@ const SettingRow = ({ icon: Icon, title, description, onClick, tone = 'default' 
 
 export const SettingsPage = () => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const { installed, canPrompt, install } = usePwaInstall();
   const [supportOpen, setSupportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -50,9 +50,8 @@ export const SettingsPage = () => {
     <div className="min-h-screen bg-muted/25 pb-24">
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-2xl px-4 py-6">
-        <div className="mb-5">
+        <div className="mb-5 text-center">
           <h1 className="text-2xl font-bold tracking-tight">Настройки</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{user?.name || user?.email}</p>
         </div>
 
         <section className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
