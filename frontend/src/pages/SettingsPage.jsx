@@ -50,10 +50,6 @@ export const SettingsPage = () => {
     <div className="min-h-screen bg-muted/25 pb-24">
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-2xl px-4 py-6">
-        <div className="mb-5 text-center">
-          <h1 className="text-2xl font-bold tracking-tight">Настройки</h1>
-        </div>
-
         <section className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
           <SettingRow icon={UserRound} title="Профиль" description="Личные данные и контакты" onClick={() => navigate('/profile')} />
           <SettingRow icon={FileQuestion} title="Мои вопросы" description="Наборы, темы и личные вопросы" onClick={() => navigate('/settings/questions')} />
