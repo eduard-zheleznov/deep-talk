@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Apple, Bot, ChevronRight, CircleHelp, Download, FileQuestion, Info, LogOut, MessageCircleQuestion, UserRound } from 'lucide-react';
+import { Apple, Bot, ChevronRight, CircleHelp, Download, FileQuestion, LogOut, MessageCircleQuestion, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
@@ -34,7 +34,6 @@ export const SettingsPage = () => {
   const { installed, canPrompt, install } = usePwaInstall();
   const [supportOpen, setSupportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
 
   const handleInstall = async (platform) => {
@@ -51,11 +50,10 @@ export const SettingsPage = () => {
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-2xl px-4 py-6">
         <section className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
-          <SettingRow icon={UserRound} title="Профиль" description="Личные данные и контакты" onClick={() => navigate('/profile')} />
-          <SettingRow icon={FileQuestion} title="Мои вопросы" description="Наборы, темы и личные вопросы" onClick={() => navigate('/settings/questions')} />
+          <SettingRow icon={CircleHelp} title="Инструкция" description="Как пользоваться Pro Общением" onClick={() => setHelpOpen(true)} />
           <SettingRow icon={MessageCircleQuestion} title="Поддержка" description="Контакты и помощь" onClick={() => setSupportOpen(true)} />
-          <SettingRow icon={CircleHelp} title="Справка" description="Как пользоваться Pro Общением" onClick={() => setHelpOpen(true)} />
-          <SettingRow icon={Info} title="О приложении" description="Назначение и версия" onClick={() => setAboutOpen(true)} />
+          <SettingRow icon={FileQuestion} title="Вопросы" description="Наборы, темы и личные вопросы" onClick={() => navigate('/settings/questions')} />
+          <SettingRow icon={UserRound} title="Про вас" description="Личные данные и контакты" onClick={() => navigate('/profile')} />
         </section>
 
         {!installed && (
@@ -82,9 +80,6 @@ export const SettingsPage = () => {
 
       <SupportDialog open={supportOpen} onOpenChange={setSupportOpen} trigger={null} />
       <InstructionsDialog open={helpOpen} onOpenChange={setHelpOpen} trigger={null} />
-      <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
-        <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>О Pro Общении</DialogTitle><DialogDescription>Приложение помогает делать разговоры глубже, полезнее и интереснее.</DialogDescription></DialogHeader><p className="text-sm text-muted-foreground">Версия 1.0</p></DialogContent>
-      </Dialog>
       <Dialog open={installOpen} onOpenChange={setInstallOpen}>
         <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>Установка приложения</DialogTitle><DialogDescription>На iPhone откройте меню «Поделиться» в Safari и выберите «На экран «Домой»». На Android откройте меню браузера и выберите «Установить приложение».</DialogDescription></DialogHeader></DialogContent>
       </Dialog>
