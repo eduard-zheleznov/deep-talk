@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Apple, Bot, ChevronRight, CircleHelp, Download, FileQuestion, LogOut, MessageCircleQuestion, UserRound } from 'lucide-react';
+import { ChevronRight, CircleHelp, Download, FileQuestion, LogOut, MessageCircleQuestion, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
 import { InstructionsDialog } from '../components/InstructionsDialog';
 import { SupportDialog } from '../components/SupportDialog';
-import { Button } from '../components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { InstallAppButtons, InstallAppGuideDialog } from '../components/InstallAppGuide';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { toast } from 'sonner';
 
@@ -34,15 +33,19 @@ export const SettingsPage = () => {
   const { installed, canPrompt, install } = usePwaInstall();
   const [supportOpen, setSupportOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [installOpen, setInstallOpen] = useState(false);
+  const [installPlatform, setInstallPlatform] = useState(null);
 
-  const handleInstall = async (platform) => {
-    if (canPrompt) {
+  const handleInstall = (platform) => setInstallPlatform(platform);
+
+  const handleNativeInstall = async () => {
+    try {
       const accepted = await install();
       if (accepted) toast.success('Установка начата');
-      return;
+      return accepted;
+    } catch (error) {
+      toast.error(error.message || 'Не удалось начать установку');
+      return false;
     }
-    setInstallOpen(true);
   };
 
   return (
@@ -50,10 +53,10 @@ export const SettingsPage = () => {
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-2xl px-4 py-6">
         <section className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
-          <SettingRow icon={CircleHelp} title="Инструкция" description="Как пользоваться Pro Общением" onClick={() => setHelpOpen(true)} />
+          <SettingRow icon={CircleHelp} title="Инструкция" description="Как пользоваться" onClick={() => setHelpOpen(true)} />
           <SettingRow icon={MessageCircleQuestion} title="Поддержка" description="Контакты и помощь" onClick={() => setSupportOpen(true)} />
-          <SettingRow icon={FileQuestion} title="Вопросы" description="Наборы, темы и личные вопросы" onClick={() => navigate('/settings/questions')} />
-          <SettingRow icon={UserRound} title="Про вас" description="Личные данные и контакты" onClick={() => navigate('/profile')} />
+          <SettingRow icon={FileQuestion} title="Вопросы" description="Наборы и темы общения" onClick={() => navigate('/settings/questions')} />
+          <SettingRow icon={UserRound} title="Про вас" description="Ваши данные и контакты" onClick={() => navigate('/profile')} />
         </section>
 
         {!installed && (
@@ -65,9 +68,8 @@ export const SettingsPage = () => {
                 <p className="text-sm text-muted-foreground">Быстрый доступ с экрана телефона</p>
               </div>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <Button type="button" variant="outline" className="h-14 rounded-xl" onClick={() => handleInstall('ios')}><Apple className="mr-2 h-6 w-6" />iPhone</Button>
-              <Button type="button" variant="outline" className="h-14 rounded-xl" onClick={() => handleInstall('android')}><Bot className="mr-2 h-6 w-6" />Android</Button>
+            <div className="mt-4">
+              <InstallAppButtons onSelect={handleInstall} />
             </div>
           </section>
         )}
@@ -80,9 +82,12 @@ export const SettingsPage = () => {
 
       <SupportDialog open={supportOpen} onOpenChange={setSupportOpen} trigger={null} />
       <InstructionsDialog open={helpOpen} onOpenChange={setHelpOpen} trigger={null} />
-      <Dialog open={installOpen} onOpenChange={setInstallOpen}>
-        <DialogContent className="max-w-sm"><DialogHeader><DialogTitle>Установка приложения</DialogTitle><DialogDescription>На iPhone откройте меню «Поделиться» в Safari и выберите «На экран «Домой»». На Android откройте меню браузера и выберите «Установить приложение».</DialogDescription></DialogHeader></DialogContent>
-      </Dialog>
+      <InstallAppGuideDialog
+        platform={installPlatform}
+        onOpenChange={(open) => { if (!open) setInstallPlatform(null); }}
+        canPrompt={canPrompt}
+        onInstall={handleNativeInstall}
+      />
     </div>
   );
 };

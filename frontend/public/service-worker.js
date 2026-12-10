@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'pro-obshenie-v2';
+const CACHE_VERSION = 'pro-obshenie-v3';
 const APP_CACHE = `${CACHE_VERSION}-app`;
 const APP_ROOT = '/DeepTalk/';
 const CORE_ASSETS = [

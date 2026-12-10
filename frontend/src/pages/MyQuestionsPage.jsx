@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, FileQuestion, LockKeyhole } from 'lucide-react';
+import { LockKeyhole } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../api/client';
 import { AppHeader } from '../components/AppHeader';
@@ -20,25 +20,53 @@ export const MyQuestionsPage = () => {
   const [categories, setCategories] = useState([]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+
     if (!hasAccess) {
       setLoading(false);
-      return;
+      return () => { cancelled = true; };
     }
-    api.getGroups().then(setGroups).catch(() => toast.error('Не удалось загрузить разговоры')).finally(() => setLoading(false));
-  }, [hasAccess]);
 
-  const openEditor = async (group) => {
-    try {
-      const config = await api.getGroupQuestionConfig(group.id);
-      setSelectedGroup(group);
-      setCategories(normalizeQuestionSets(config.categories || []));
-      setEditorOpen(true);
-    } catch (error) {
-      toast.error(error.message || 'Не удалось загрузить вопросы');
-    }
-  };
+    const loadQuestionSets = async () => {
+      setLoading(true);
+      setLoadError(false);
+      setEditorOpen(false);
+
+      try {
+        const loadedGroups = await api.getGroups();
+        if (cancelled) return;
+
+        setGroups(loadedGroups);
+        const activeGroup = loadedGroups.find((group) => !group.is_archived) || loadedGroups[0];
+        if (!activeGroup) {
+          setSelectedGroup(null);
+          setCategories([]);
+          return;
+        }
+
+        const config = await api.getGroupQuestionConfig(activeGroup.id);
+        if (cancelled) return;
+
+        setSelectedGroup(activeGroup);
+        setCategories(normalizeQuestionSets(config.categories || []));
+        setEditorOpen(true);
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(true);
+          toast.error(error.message || 'Не удалось загрузить наборы вопросов');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadQuestionSets();
+    return () => { cancelled = true; };
+  }, [hasAccess, reloadCount]);
 
   const persistCategories = async (updated) => {
     const normalized = normalizeQuestionSets(updated);
@@ -61,29 +89,34 @@ export const MyQuestionsPage = () => {
     <div className="min-h-screen bg-muted/25 pb-24">
       <AppHeader onTitleClick={() => navigate('/groups')} />
       <main className="mx-auto max-w-2xl px-4 py-6">
-        <h1 className="text-2xl font-bold tracking-tight">Мои вопросы</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Наборы, темы и вопросы для ваших разговоров</p>
-
         {!hasAccess ? (
           <div className="mt-6 rounded-2xl border border-border/70 bg-card p-6 text-center shadow-sm">
             <span className="mx-auto grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="h-6 w-6" /></span>
             <h2 className="mt-4 font-semibold">Раздел доступен по подписке</h2>
             <p className="mt-2 text-sm text-muted-foreground">Создание своих наборов и вопросов доступно администратору и пользователям с активной подпиской.</p>
           </div>
-        ) : (
-          <div className="mt-6 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
-            {loading ? <p className="p-6 text-center text-sm text-muted-foreground">Загрузка…</p> : groups.length === 0 ? <p className="p-6 text-center text-sm text-muted-foreground">Сначала создайте разговор.</p> : groups.map((group) => (
-              <button key={group.id} type="button" onClick={() => openEditor(group)} className="flex w-full items-center gap-3 p-4 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/10 text-primary"><FileQuestion className="h-5 w-5" /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{group.name}</span><span className="block text-sm text-muted-foreground">Открыть наборы и вопросы</span></span>
-                <ChevronRight className="h-5 w-5 text-muted-foreground" />
-              </button>
-            ))}
+        ) : loading ? (
+          <div className="flex min-h-24 items-center justify-center" role="status" aria-label="Загрузка наборов вопросов">
+            <span className="h-8 w-8 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
           </div>
-        )}
+        ) : loadError ? (
+          <div className="mt-6 rounded-xl border border-border/70 bg-card p-5 text-center shadow-sm">
+            <p className="text-sm text-muted-foreground">Не удалось открыть настройки наборов.</p>
+            <button type="button" onClick={() => setReloadCount((count) => count + 1)} className="mt-3 text-sm font-semibold text-primary hover:underline">
+              Повторить
+            </button>
+          </div>
+        ) : !selectedGroup ? (
+          <div className="mt-6 rounded-xl border border-border/70 bg-card p-5 text-center shadow-sm">
+            <p className="text-sm text-muted-foreground">Сначала создайте разговор.</p>
+            <button type="button" onClick={() => navigate('/groups')} className="mt-3 text-sm font-semibold text-primary hover:underline">
+              К разговорам
+            </button>
+          </div>
+        ) : null}
       </main>
       <BottomNav />
-      {selectedGroup && <ManageCategories categories={categories} onUpdate={persistCategories} activeGroupId={selectedGroup.id} allGroups={groups} onUpdateForAllGroups={addToAllGroups} open={editorOpen} onOpenChange={setEditorOpen} trigger={null} />}
+      {selectedGroup && <ManageCategories categories={categories} onUpdate={persistCategories} activeGroupId={selectedGroup.id} allGroups={groups} onUpdateForAllGroups={addToAllGroups} open={editorOpen} onOpenChange={(open) => { setEditorOpen(open); if (!open) navigate('/settings', { replace: true }); }} trigger={null} />}
     </div>
   );
 };

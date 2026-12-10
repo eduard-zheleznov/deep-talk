@@ -4,6 +4,7 @@ import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { InstallAppPromo } from '../components/InstallAppGuide';
 import { toast } from 'sonner';
 
 const LoginPage = () => {
@@ -88,6 +89,7 @@ const LoginPage = () => {
             </p>
           </div>
         </div>
+        <InstallAppPromo />
       </div>
     </div>
   );

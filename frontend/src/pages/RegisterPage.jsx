@@ -6,6 +6,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
+import { InstallAppPromo } from '../components/InstallAppGuide';
 
 const STEPS = [
   {
@@ -282,6 +283,7 @@ const RegisterPage = () => {
             </p>
           </div>
         </div>
+        <InstallAppPromo />
       </div>
     </div>
   );

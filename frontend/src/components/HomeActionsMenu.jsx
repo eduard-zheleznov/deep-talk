@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Apple,
-  Bot,
   Download,
   Info,
   LogOut,
@@ -10,13 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from './ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from './ui/dialog';
+import { InstallAppButtons, InstallAppGuideDialog } from './InstallAppGuide';
 import {
   Sheet,
   SheetContent,
@@ -25,8 +17,6 @@ import {
   SheetTrigger,
 } from './ui/sheet';
 import { Separator } from './ui/separator';
-
-const INSTALL_MESSAGE = 'Позже тут будет инструкция для установки приложения';
 
 const HomeMenuAction = ({ icon: Icon, label, description, onClick, tone = 'default' }) => (
   <button
@@ -51,15 +41,15 @@ export const HomeActionsMenu = ({
   onProfile,
   onLogout,
 }) => {
-  const [installDialogOpen, setInstallDialogOpen] = useState(false);
+  const [installPlatform, setInstallPlatform] = useState(null);
 
   const closeAndRun = (action) => {
     onOpenChange(false);
     window.setTimeout(action, 140);
   };
 
-  const openInstallDialog = () => {
-    closeAndRun(() => setInstallDialogOpen(true));
+  const openInstallDialog = (platform) => {
+    closeAndRun(() => setInstallPlatform(platform));
   };
 
   return (
@@ -120,27 +110,8 @@ export const HomeActionsMenu = ({
                 <Download className="h-4 w-4 text-primary" />
                 Скачать приложение
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11 rounded-xl bg-background"
-                  onClick={openInstallDialog}
-                  aria-label="iPhone"
-                >
-                  <Apple className="h-5 w-5" />
-                  <span>iPhone</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11 rounded-xl bg-background"
-                  onClick={openInstallDialog}
-                  aria-label="Android"
-                >
-                  <Bot className="h-5 w-5" />
-                  <span>Android</span>
-                </Button>
+              <div className="mt-3">
+                <InstallAppButtons onSelect={openInstallDialog} compact />
               </div>
             </section>
 
@@ -157,14 +128,10 @@ export const HomeActionsMenu = ({
         </SheetContent>
       </Sheet>
 
-      <Dialog open={installDialogOpen} onOpenChange={setInstallDialogOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Скачать приложение</DialogTitle>
-            <DialogDescription>{INSTALL_MESSAGE}</DialogDescription>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>
+      <InstallAppGuideDialog
+        platform={installPlatform}
+        onOpenChange={(isOpen) => { if (!isOpen) setInstallPlatform(null); }}
+      />
     </>
   );
 };
