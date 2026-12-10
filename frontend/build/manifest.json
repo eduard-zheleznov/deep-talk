@@ -1,6 +1,6 @@
 {
-  "name": "Pro общение",
-  "short_name": "Pro общение",
+  "name": "Pro Общение",
+  "short_name": "Pro Общение",
   "description": "Улучшаем разговоры.",
   "start_url": "/DeepTalk/",
   "scope": "/DeepTalk/",

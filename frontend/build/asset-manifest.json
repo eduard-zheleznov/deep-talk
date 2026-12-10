@@ -1,13 +1,19 @@
 {
   "files": {
-    "main.css": "/DeepTalk-staging/static/css/main.b7f9e7f6.css",
-    "main.js": "/DeepTalk-staging/static/js/main.e1cea7ee.js",
+    "main.css": "/DeepTalk-staging/static/css/main.e4fbd137.css",
+    "main.js": "/DeepTalk-staging/static/js/main.e53c9326.js",
+    "static/media/inter-600.ttf": "/DeepTalk-staging/static/media/inter-600.3d2caca3865b8f436214.ttf",
+    "static/media/inter-500.ttf": "/DeepTalk-staging/static/media/inter-500.96215ce43fd0974dfec7.ttf",
+    "static/media/inter-400.ttf": "/DeepTalk-staging/static/media/inter-400.0b7ebb30c248fcda7217.ttf",
+    "static/media/spectral-600.ttf": "/DeepTalk-staging/static/media/spectral-600.12e8929f0d4cb639d700.ttf",
+    "static/media/spectral-500.ttf": "/DeepTalk-staging/static/media/spectral-500.878c4417d3dfcd727142.ttf",
+    "static/media/spectral-400.ttf": "/DeepTalk-staging/static/media/spectral-400.566284a5c37ed8032cdc.ttf",
     "index.html": "/DeepTalk-staging/index.html",
-    "main.b7f9e7f6.css.map": "/DeepTalk-staging/static/css/main.b7f9e7f6.css.map",
-    "main.e1cea7ee.js.map": "/DeepTalk-staging/static/js/main.e1cea7ee.js.map"
+    "main.e4fbd137.css.map": "/DeepTalk-staging/static/css/main.e4fbd137.css.map",
+    "main.e53c9326.js.map": "/DeepTalk-staging/static/js/main.e53c9326.js.map"
   },
   "entrypoints": [
-    "static/css/main.b7f9e7f6.css",
-    "static/js/main.e1cea7ee.js"
+    "static/css/main.e4fbd137.css",
+    "static/js/main.e53c9326.js"
   ]
 }
