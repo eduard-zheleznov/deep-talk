@@ -18,6 +18,8 @@ const createEntityId = (prefix, name = '') => (
   `${prefix}_${stableHash(`${name}_${Date.now()}_${Math.random().toString(36).slice(2)}`)}`
 );
 
+export const createQuestionEntityId = (prefix, name = '') => createEntityId(prefix, name);
+
 const normalizeName = (name) => String(name || '').trim().toLowerCase();
 
 const cleanQuestionText = (line) => (

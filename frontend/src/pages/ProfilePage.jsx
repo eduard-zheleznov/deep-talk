@@ -7,6 +7,7 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
+import { X } from 'lucide-react';
 import { toast } from 'sonner';
 
 const ProfilePage = () => {
@@ -56,8 +57,25 @@ const ProfilePage = () => {
     <div className="min-h-screen bg-gradient-to-br from-background via-muted/20 to-background pb-24">
       <AppHeader onTitleClick={() => navigate('/groups')} />
 
+      <div className="sticky top-[78px] z-30 border-b border-border/70 bg-background/95 backdrop-blur-md">
+        <div className="mx-auto grid min-h-14 max-w-2xl grid-cols-[1fr_auto_1fr] items-center px-4">
+          <span aria-hidden="true" />
+          <h1 className="text-center text-lg font-semibold">Мой профиль</h1>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="justify-self-end rounded-full"
+            aria-label="Закрыть профиль и вернуться в настройки"
+            title="Вернуться в настройки"
+            onClick={() => navigate('/settings')}
+          >
+            <X className="h-5 w-5" />
+          </Button>
+        </div>
+      </div>
+
       <main className="container mx-auto px-4 py-5 sm:py-8 max-w-2xl">
-        <h1 className="mb-5 text-2xl font-bold tracking-tight">Мой профиль</h1>
         <div className="bg-card rounded-xl shadow-lg p-5 sm:p-6 border border-border/50">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">

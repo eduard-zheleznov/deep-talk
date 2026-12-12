@@ -348,6 +348,13 @@ class ApiClient {
     });
   }
 
+  async updateGlobalParentQuestionSet(questionSet) {
+    return this.request('/api/question-sets/parents', {
+      method: 'PUT',
+      body: JSON.stringify({ question_set: questionSet }),
+    });
+  }
+
   async updateGroupQuestionHistory(groupId, history) {
     const config = await this.request(`/api/groups/${groupId}/question-history`, {
       method: 'PUT',

@@ -1,0 +1,130 @@
+import {
+  createQuestionEntityId,
+  getQuestionId,
+  normalizeQuestionSets,
+} from './questionSets';
+
+export const GLOBAL_QUESTION_SET_IDS = new Set(['set_for_parents']);
+
+export const getStableQuestionIds = (subcategory) => (
+  subcategory.questions.map((_, index) => (
+    subcategory.questionIds?.[index] || getQuestionId(subcategory, index)
+  ))
+);
+
+export const canDeleteCategory = (questionSet) => questionSet.subcategories.length > 1;
+
+export const canDeleteQuestion = (questionSet) => (
+  questionSet.subcategories.reduce((count, item) => count + item.questions.length, 0) > 1
+);
+
+export const updateQuestionSetItem = (questionSets, editor, values) => {
+  const sets = normalizeQuestionSets(questionSets);
+
+  return sets.map((questionSet) => {
+    if (questionSet.id !== editor.setId) return questionSet;
+
+    if (editor.type === 'set') {
+      return { ...questionSet, name: values.name.trim() };
+    }
+
+    if (editor.type === 'category-add') {
+      const name = values.name.trim();
+      const question = values.question.trim();
+      return {
+        ...questionSet,
+        subcategories: [
+          ...questionSet.subcategories,
+          {
+            id: createQuestionEntityId('subcategory', name),
+            name,
+            enabled: true,
+            questions: [question],
+            questionIds: [createQuestionEntityId('question', question)],
+            disabledQuestions: [],
+          },
+        ],
+      };
+    }
+
+    return {
+      ...questionSet,
+      subcategories: questionSet.subcategories.map((subcategory) => {
+        if (subcategory.id !== editor.subcategoryId) return subcategory;
+
+        if (editor.type === 'category-edit') {
+          return { ...subcategory, name: values.name.trim() };
+        }
+
+        if (editor.type === 'question-add') {
+          const question = values.question.trim();
+          return {
+            ...subcategory,
+            questions: [...subcategory.questions, question],
+            questionIds: [
+              ...getStableQuestionIds(subcategory),
+              createQuestionEntityId('question', question),
+            ],
+          };
+        }
+
+        if (editor.type === 'question-edit') {
+          return {
+            ...subcategory,
+            questions: subcategory.questions.map((question, index) => (
+              index === editor.questionIndex ? values.question.trim() : question
+            )),
+          };
+        }
+
+        return subcategory;
+      }),
+    };
+  });
+};
+
+export const deleteQuestionSetItem = (questionSets, target) => {
+  const sets = normalizeQuestionSets(questionSets);
+
+  if (target.type === 'set') {
+    return sets.filter((questionSet) => questionSet.id !== target.setId);
+  }
+
+  return sets.map((questionSet) => {
+    if (questionSet.id !== target.setId) return questionSet;
+
+    if (target.type === 'category') {
+      if (!canDeleteCategory(questionSet)) return questionSet;
+      return {
+        ...questionSet,
+        subcategories: questionSet.subcategories.filter(
+          (subcategory) => subcategory.id !== target.subcategoryId
+        ),
+      };
+    }
+
+    if (target.type === 'question' && canDeleteQuestion(questionSet)) {
+      return {
+        ...questionSet,
+        subcategories: questionSet.subcategories.flatMap((subcategory) => {
+          if (subcategory.id !== target.subcategoryId) return [subcategory];
+
+          const index = target.questionIndex;
+          if (subcategory.questions.length === 1) return [];
+
+          const questionIds = getStableQuestionIds(subcategory);
+          return [{
+            ...subcategory,
+            questions: subcategory.questions.filter((_, questionIndex) => questionIndex !== index),
+            questionIds: questionIds.filter((_, questionIndex) => questionIndex !== index),
+            disabledQuestions: (subcategory.disabledQuestions || [])
+              .filter((questionIndex) => questionIndex !== index)
+              .map((questionIndex) => (questionIndex > index ? questionIndex - 1 : questionIndex)),
+          }];
+        }),
+      };
+    }
+
+    return questionSet;
+  });
+};

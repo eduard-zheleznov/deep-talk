@@ -14,7 +14,8 @@ const ADMIN_EMAILS = ['info@biz-vip.ru'];
 export const MyQuestionsPage = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const hasAccess = ADMIN_EMAILS.includes((user?.email || '').toLowerCase()) || user?.subscription_active === true;
+  const isMainAdmin = ADMIN_EMAILS.includes((user?.email || '').toLowerCase());
+  const hasAccess = isMainAdmin || user?.subscription_active === true;
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -70,7 +71,27 @@ export const MyQuestionsPage = () => {
 
   const persistCategories = async (updated) => {
     const normalized = normalizeQuestionSets(updated);
-    const config = await api.updateGroupQuestionCategories(selectedGroup.id, normalized);
+    const contentShape = (set) => set && ({
+      id: set.id,
+      name: set.name,
+      subcategories: set.subcategories.map(({ id, name, questions, questionIds }) => ({ id, name, questions, questionIds })),
+    });
+    const previousGlobal = categories.find((set) => set.id === 'set_for_parents');
+    const updatedGlobal = normalized.find((set) => set.id === 'set_for_parents');
+    if (isMainAdmin && JSON.stringify(contentShape(previousGlobal)) !== JSON.stringify(contentShape(updatedGlobal))) {
+      await api.updateGlobalParentQuestionSet(updatedGlobal);
+    }
+    let config;
+    try {
+      config = await api.updateGroupQuestionCategories(selectedGroup.id, normalized);
+    } catch (error) {
+      if (isMainAdmin && JSON.stringify(contentShape(previousGlobal)) !== JSON.stringify(contentShape(updatedGlobal))) {
+        const refreshed = await api.getGroupQuestionConfig(selectedGroup.id).catch(() => null);
+        if (refreshed) setCategories(normalizeQuestionSets(refreshed.categories || []));
+        throw new Error('Общий набор сохранён, но настройки разговора не обновились. Перезагрузите раздел и проверьте выбор тем.');
+      }
+      throw error;
+    }
     setCategories(normalizeQuestionSets(config.categories || []));
     toast.success('Мои вопросы обновлены');
   };
@@ -116,7 +137,7 @@ export const MyQuestionsPage = () => {
         ) : null}
       </main>
       <BottomNav />
-      {selectedGroup && <ManageCategories categories={categories} onUpdate={persistCategories} activeGroupId={selectedGroup.id} allGroups={groups} onUpdateForAllGroups={addToAllGroups} open={editorOpen} onOpenChange={(open) => { setEditorOpen(open); if (!open) navigate('/settings', { replace: true }); }} trigger={null} />}
+      {selectedGroup && <ManageCategories categories={categories} onUpdate={persistCategories} activeGroupId={selectedGroup.id} allGroups={groups} onUpdateForAllGroups={addToAllGroups} canManageGlobalSet={isMainAdmin} open={editorOpen} onOpenChange={(open) => { setEditorOpen(open); if (!open) navigate('/settings', { replace: true }); }} trigger={null} />}
     </div>
   );
 };

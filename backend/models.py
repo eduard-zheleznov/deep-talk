@@ -108,6 +108,9 @@ class GroupQuestionConfig(BaseModel):
 class GroupQuestionCategoriesUpdate(BaseModel):
     categories: List[Dict[str, Any]] = Field(default_factory=list)
 
+class GlobalQuestionSetUpdate(BaseModel):
+    question_set: Dict[str, Any]
+
 class GroupQuestionHistoryUpdate(BaseModel):
     history: Dict[str, List[str]] = Field(
         default_factory=lambda: {"used": [], "skipped": []}

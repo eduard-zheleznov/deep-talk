@@ -16,11 +16,13 @@ import string
 import hashlib
 import random
 import json
+from copy import deepcopy
 
 from models import (
     UserCreate, UserLogin, UserResponse, UserUpdate, UserInDB,
     GroupCreate, GroupResponse, GroupInDB, GroupRole, GroupRoleUpdate, GroupArchiveUpdate,
     GroupQuestionConfig, GroupQuestionCategoriesUpdate, GroupQuestionHistoryUpdate,
+    GlobalQuestionSetUpdate,
     QuestionResponse, QuestionInDB, QuestionStatus,
     UserQuestionProgress, NextQuestionResponse,
     Token
@@ -47,6 +49,9 @@ groups_collection = db.groups
 questions_collection = db.questions
 user_questions_collection = db.user_questions
 invites_collection = db.group_invites
+global_question_sets_collection = db.global_question_sets
+
+MAIN_ADMIN_EMAILS = {"info@biz-vip.ru"}
 
 APP_BASE_PATH = os.getenv("APP_BASE_PATH", "/DeepTalk").strip() or "/DeepTalk"
 if not APP_BASE_PATH.startswith("/"):
@@ -232,33 +237,119 @@ def build_default_question_categories(questions: List[dict]) -> List[dict]:
     }]
 
 
-def include_global_question_sets(categories: List[dict]) -> List[dict]:
+def normalize_global_parent_set(question_set: dict) -> dict:
+    if question_set.get("id") != PARENT_QUESTION_SET["id"]:
+        raise HTTPException(status_code=400, detail="Можно редактировать только общий набор для родителей")
+
+    name = str(question_set.get("name", "")).strip()
+    subcategories = question_set.get("subcategories")
+    if not name or len(name) > 120:
+        raise HTTPException(status_code=400, detail="Название набора должно содержать от 1 до 120 символов")
+    if not isinstance(subcategories, list) or not 1 <= len(subcategories) <= 100:
+        raise HTTPException(status_code=400, detail="В общем наборе должна остаться хотя бы одна категория")
+
+    normalized_categories = []
+    seen_category_ids = set()
+    total_questions = 0
+    for category in subcategories:
+        if not isinstance(category, dict):
+            raise HTTPException(status_code=400, detail="Проверьте структуру категорий")
+        category_id = str(category.get("id", "")).strip()
+        category_name = str(category.get("name", "")).strip()
+        questions = category.get("questions")
+        question_ids = category.get("questionIds")
+        if not category_id or category_id in seen_category_ids or len(category_name) > 120 or not category_name:
+            raise HTTPException(status_code=400, detail="Проверьте названия и идентификаторы категорий")
+        if not isinstance(questions, list) or not questions:
+            raise HTTPException(status_code=400, detail="В каждой категории должен остаться хотя бы один вопрос")
+        if not isinstance(question_ids, list) or len(question_ids) != len(questions):
+            raise HTTPException(status_code=400, detail="Не удалось сохранить идентификаторы вопросов")
+
+        normalized_questions = []
+        normalized_ids = []
+        seen_question_ids = set()
+        for question, question_id in zip(questions, question_ids):
+            if not isinstance(question, str) or not isinstance(question_id, str):
+                raise HTTPException(status_code=400, detail="Текст вопроса и его идентификатор должны быть строками")
+            question_text = question.strip()
+            stable_id = str(question_id).strip()
+            if not question_text or len(question_text) > 2000 or not stable_id or stable_id in seen_question_ids:
+                raise HTTPException(status_code=400, detail="Проверьте текст и идентификаторы вопросов")
+            normalized_questions.append(question_text)
+            normalized_ids.append(stable_id)
+            seen_question_ids.add(stable_id)
+
+        total_questions += len(normalized_questions)
+        if total_questions > 1000:
+            raise HTTPException(status_code=400, detail="В общем наборе не может быть больше 1000 вопросов")
+        seen_category_ids.add(category_id)
+        normalized_categories.append({
+            "id": category_id,
+            "name": category_name,
+            "enabled": True,
+            "questions": normalized_questions,
+            "questionIds": normalized_ids,
+            "disabledQuestions": [],
+        })
+
+    return {
+        "id": PARENT_QUESTION_SET["id"],
+        "type": "question_set",
+        "name": name,
+        "enabled": False,
+        "subcategories": normalized_categories,
+    }
+
+
+async def get_global_parent_question_set() -> dict:
+    saved = await global_question_sets_collection.find_one({"id": PARENT_QUESTION_SET["id"]})
+    if not saved:
+        return deepcopy(PARENT_QUESTION_SET)
+    saved.pop("_id", None)
+    return saved
+
+
+def include_global_question_sets(categories: List[dict], global_set: Optional[dict] = None) -> List[dict]:
     """Expose shared sets to every conversation without enabling them by default."""
+    global_set = global_set or PARENT_QUESTION_SET
     result = list(categories or [])
     existing_index = next(
-        (index for index, item in enumerate(result) if item.get("id") == PARENT_QUESTION_SET["id"]),
+        (index for index, item in enumerate(result) if item.get("id") == global_set["id"]),
         None,
     )
     if existing_index is None:
-        result.append(PARENT_QUESTION_SET)
+        result.append(deepcopy(global_set))
     else:
-        # Keep the canonical question text/categories, but preserve this
-        # conversation's enablement and per-question selection state.
         existing = result[existing_index]
         parent_set = {
-            **PARENT_QUESTION_SET,
+            **deepcopy(global_set),
             "enabled": existing.get("enabled", False),
             "subcategories": [],
         }
         existing_subcategories = {
             item.get("id"): item for item in existing.get("subcategories", [])
         }
-        for canonical in PARENT_QUESTION_SET["subcategories"]:
+        for canonical in global_set["subcategories"]:
             prior = existing_subcategories.get(canonical["id"], {})
+            prior_ids = prior.get("questionIds", [])
+            prior_disabled = set(prior.get("disabledQuestions", []))
+            disabled_ids = {
+                question_id for index, question_id in enumerate(prior_ids)
+                if index in prior_disabled
+            }
+            disabled_indices = [
+                index for index, question_id in enumerate(canonical.get("questionIds", []))
+                if question_id in disabled_ids
+            ]
+            if not prior_ids:
+                disabled_indices = [
+                    index for index in prior.get("disabledQuestions", [])
+                    if isinstance(index, int) and 0 <= index < len(canonical["questions"])
+                ]
             parent_set["subcategories"].append({
                 **canonical,
                 "enabled": prior.get("enabled", canonical["enabled"]),
-                "disabledQuestions": prior.get("disabledQuestions", []),
+                "disabledQuestions": disabled_indices,
             })
         result[existing_index] = parent_set
     return result
@@ -299,6 +390,7 @@ async def get_group_for_member(group_id: str, current_user: UserInDB) -> dict:
 
 async def get_group_question_config_data(group: dict) -> dict:
     categories = group.get("question_categories")
+    global_parent_set = await get_global_parent_question_set()
     history = normalize_question_history(group.get("question_history"))
     updates = {}
 
@@ -316,7 +408,7 @@ async def get_group_question_config_data(group: dict) -> dict:
 
     question_priority = await get_member_question_priority(get_discussion_member_ids(group))
     return {
-        "categories": include_global_question_sets(categories),
+        "categories": include_global_question_sets(categories, global_parent_set),
         "history": history,
         "question_priority": question_priority,
     }
@@ -588,6 +680,23 @@ async def get_group_question_config(
     """Get per-group categories, question toggles, and discussion history."""
     group = await get_group_for_member(group_id, current_user)
     return GroupQuestionConfig(**await get_group_question_config_data(group))
+
+
+@api_router.put("/question-sets/parents", response_model=dict)
+async def update_global_parent_question_set(
+    payload: GlobalQuestionSetUpdate,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    if current_user.email.lower() not in MAIN_ADMIN_EMAILS:
+        raise HTTPException(status_code=403, detail="Только главный администратор может менять общий набор")
+
+    question_set = normalize_global_parent_set(payload.question_set)
+    await global_question_sets_collection.update_one(
+        {"id": question_set["id"]},
+        {"$set": question_set},
+        upsert=True,
+    )
+    return {"question_set": question_set}
 
 @api_router.put("/groups/{group_id}/question-categories", response_model=GroupQuestionConfig)
 async def update_group_question_categories(
