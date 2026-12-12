@@ -17,12 +17,13 @@ import hashlib
 import random
 import json
 from copy import deepcopy
+from contextlib import asynccontextmanager
 
 from models import (
     UserCreate, UserLogin, UserResponse, UserUpdate, UserInDB,
     GroupCreate, GroupResponse, GroupInDB, GroupRole, GroupRoleUpdate, GroupArchiveUpdate,
     GroupQuestionConfig, GroupQuestionCategoriesUpdate, GroupQuestionHistoryUpdate,
-    GlobalQuestionSetUpdate,
+    GlobalQuestionSetUpdate, PersonCreate, PersonSettingsUpdate, PersonEntryCreate, PersonEntryUpdate,
     QuestionResponse, QuestionInDB, QuestionStatus,
     UserQuestionProgress, NextQuestionResponse,
     Token
@@ -50,6 +51,17 @@ questions_collection = db.questions
 user_questions_collection = db.user_questions
 invites_collection = db.group_invites
 global_question_sets_collection = db.global_question_sets
+people_collection = db.people
+
+DEFAULT_PERSON_TEMPLATE = [
+    {"id": "state", "label": "Состояние"},
+    {"id": "health", "label": "Здоровье"},
+    {"id": "relationships", "label": "Отношения"},
+    {"id": "money-freedom", "label": "Деньги и свобода"},
+    {"id": "brightness", "label": "Яркость"},
+    {"id": "self-development", "label": "Саморазвитие"},
+    {"id": "summary", "label": "Итоговое резюме"},
+]
 
 MAIN_ADMIN_EMAILS = {"info@biz-vip.ru"}
 
@@ -59,8 +71,19 @@ if not APP_BASE_PATH.startswith("/"):
 APP_BASE_PATH = APP_BASE_PATH.rstrip("/")
 PUBLIC_APP_URL = os.getenv("PUBLIC_APP_URL", "").rstrip("/")
 
+@asynccontextmanager
+async def app_lifespan(_app):
+    try:
+        await people_collection.create_index(
+            [("owner_id", 1), ("updated_at", -1)],
+            name="people_owner_updated",
+        )
+    except Exception:
+        logging.exception("Could not create the private people index")
+    yield
+
 # Create the main app
-app = FastAPI()
+app = FastAPI(lifespan=app_lifespan)
 
 
 @app.exception_handler(ServerSelectionTimeoutError)
@@ -481,6 +504,204 @@ async def update_profile(
     
     updated_user = await users_collection.find_one({"id": current_user.id})
     return UserResponse(**updated_user)
+
+# ==================== PRIVATE PEOPLE NOTES ====================
+
+def public_person(person: dict) -> dict:
+    person = {key: value for key, value in person.items() if key not in {"_id", "owner_id"}}
+    person["entries_count"] = len(person.get("entries", []))
+    person["last_entry_at"] = max(
+        (entry.get("created_at", "") for entry in person.get("entries", [])),
+        default=None,
+    )
+    return person
+
+def normalize_topics(topics: list[str]) -> list[str]:
+    normalized = []
+    for topic in topics:
+        value = topic.strip()
+        if value and value not in normalized:
+            if len(value) > 500:
+                raise HTTPException(status_code=422, detail="Тема не должна быть длиннее 500 символов")
+            normalized.append(value)
+    return normalized
+
+def normalize_template(sections) -> list[dict]:
+    normalized = []
+    seen_ids = set()
+    for section in sections:
+        item = section.model_dump() if hasattr(section, "model_dump") else section
+        section_id = item["id"].strip()
+        label = item["label"].strip()
+        if section_id and label and section_id not in seen_ids:
+            normalized.append({"id": section_id, "label": label})
+            seen_ids.add(section_id)
+    if not normalized:
+        raise HTTPException(status_code=422, detail="В шаблоне должен остаться хотя бы один раздел")
+    return normalized
+
+def normalize_entry_sections(sections) -> list[dict]:
+    normalized = []
+    for section in sections:
+        item = section.model_dump() if hasattr(section, "model_dump") else section
+        points = []
+        for point in item.get("points", []):
+            point_data = point.model_dump() if hasattr(point, "model_dump") else point
+            text = point_data.get("text", "").strip()
+            points.append({"id": point_data["id"], "text": text})
+        normalized.append({"id": item["id"], "label": item["label"].strip(), "points": points})
+    return normalized
+
+async def owned_person_or_404(person_id: str, user_id: str) -> dict:
+    person = await people_collection.find_one({"id": person_id, "owner_id": user_id})
+    if not person:
+        raise HTTPException(status_code=404, detail="Человек не найден")
+    return person
+
+@api_router.get("/people")
+async def list_people(current_user: UserInDB = Depends(get_current_user)):
+    people = await people_collection.find({"owner_id": current_user.id}).to_list(500)
+    people.sort(key=lambda person: person.get("updated_at", ""), reverse=True)
+    return [public_person(person) for person in people]
+
+@api_router.post("/people")
+async def create_person(
+    person_data: PersonCreate,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    now = datetime.now(timezone.utc).isoformat()
+    person = {
+        "id": str(uuid.uuid4()),
+        "owner_id": current_user.id,
+        "name": person_data.name.strip(),
+        "discussion_topics": [],
+        "template_sections": deepcopy(DEFAULT_PERSON_TEMPLATE),
+        "entries": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    if not person["name"]:
+        raise HTTPException(status_code=422, detail="Укажите имя")
+    await people_collection.insert_one(person)
+    return public_person(person)
+
+@api_router.get("/people/{person_id}")
+async def get_person(person_id: str, current_user: UserInDB = Depends(get_current_user)):
+    return public_person(await owned_person_or_404(person_id, current_user.id))
+
+@api_router.put("/people/{person_id}")
+async def update_person(
+    person_id: str,
+    person_data: PersonSettingsUpdate,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    await owned_person_or_404(person_id, current_user.id)
+    updates = person_data.model_dump(exclude_unset=True)
+    if any(value is None for key, value in updates.items() if key in {"discussion_topics", "template_sections"}):
+        raise HTTPException(status_code=422, detail="Переданы некорректные настройки человека")
+    if "name" in updates:
+        updates["name"] = updates["name"].strip()
+        if not updates["name"]:
+            raise HTTPException(status_code=422, detail="Укажите имя")
+    if "discussion_topics" in updates:
+        updates["discussion_topics"] = normalize_topics(updates["discussion_topics"])
+    if "template_sections" in updates:
+        updates["template_sections"] = normalize_template(updates["template_sections"])
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await people_collection.update_one(
+        {"id": person_id, "owner_id": current_user.id}, {"$set": updates}
+    )
+    return public_person(await owned_person_or_404(person_id, current_user.id))
+
+@api_router.delete("/people/{person_id}")
+async def delete_person(person_id: str, current_user: UserInDB = Depends(get_current_user)):
+    result = await people_collection.delete_one({"id": person_id, "owner_id": current_user.id})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Человек не найден")
+    return {"status": "deleted"}
+
+@api_router.post("/people/{person_id}/entries")
+async def create_person_entry(
+    person_id: str,
+    entry_data: Optional[PersonEntryCreate] = None,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    person = await owned_person_or_404(person_id, current_user.id)
+    requested_id = entry_data.id if entry_data else None
+    if requested_id:
+        existing = next((entry for entry in person.get("entries", []) if entry.get("id") == requested_id), None)
+        if existing:
+            return existing
+    if len(person.get("entries", [])) >= 500:
+        raise HTTPException(status_code=409, detail="Достигнут лимит записей для этого человека")
+    created_at = entry_data.created_at if entry_data else None
+    if created_at and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    now = (created_at or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+    entry = {
+        "id": requested_id or str(uuid.uuid4()),
+        "created_at": now,
+        "sections": [
+            {"id": item["id"], "label": item["label"], "points": []}
+            for item in person.get("template_sections", DEFAULT_PERSON_TEMPLATE)
+        ],
+    }
+    result = await people_collection.update_one(
+        {
+            "id": person_id,
+            "owner_id": current_user.id,
+            **({"entries.id": {"$ne": entry["id"]}} if requested_id else {}),
+        },
+        {"$push": {"entries": entry}, "$set": {"updated_at": now}},
+    )
+    if not result.modified_count and requested_id:
+        updated_person = await owned_person_or_404(person_id, current_user.id)
+        existing = next((item for item in updated_person.get("entries", []) if item.get("id") == requested_id), None)
+        if existing:
+            return existing
+        raise HTTPException(status_code=409, detail="Не удалось сохранить запись. Попробуйте ещё раз.")
+    return entry
+
+@api_router.put("/people/{person_id}/entries/{entry_id}")
+async def update_person_entry(
+    person_id: str,
+    entry_id: str,
+    entry_data: PersonEntryUpdate,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    person = await owned_person_or_404(person_id, current_user.id)
+    if not any(entry.get("id") == entry_id for entry in person.get("entries", [])):
+        raise HTTPException(status_code=404, detail="Запись не найдена")
+    now = datetime.now(timezone.utc).isoformat()
+    await people_collection.update_one(
+        {"id": person_id, "owner_id": current_user.id},
+        {
+            "$set": {
+                "entries.$[entry].sections": normalize_entry_sections(entry_data.sections),
+                "updated_at": now,
+            }
+        },
+        array_filters=[{"entry.id": entry_id}],
+    )
+    return {"status": "saved", "updated_at": now}
+
+@api_router.delete("/people/{person_id}/entries/{entry_id}")
+async def delete_person_entry(
+    person_id: str,
+    entry_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+):
+    person = await owned_person_or_404(person_id, current_user.id)
+    if not any(entry.get("id") == entry_id for entry in person.get("entries", [])):
+        raise HTTPException(status_code=404, detail="Запись не найдена")
+    await people_collection.update_one(
+        {"id": person_id, "owner_id": current_user.id},
+        {
+            "$pull": {"entries": {"id": entry_id}},
+            "$set": {"updated_at": datetime.now(timezone.utc).isoformat()},
+        },
+    )
+    return {"status": "deleted"}
 
 # ==================== GROUP ENDPOINTS ====================
 

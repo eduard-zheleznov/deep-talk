@@ -38,6 +38,8 @@ const fingerprint = (value = '') => {
 const canCacheEndpoint = (endpoint) => (
   endpoint === '/api/profile'
   || endpoint === '/api/groups'
+  || endpoint === '/api/people'
+  || /^\/api\/people\/[^/]+$/.test(endpoint)
   || /^\/api\/groups\/[^/]+\/question-config$/.test(endpoint)
 );
 
@@ -273,6 +275,51 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify(profileData),
     });
+  }
+
+  // Private people notes
+  async getPeople() {
+    return this.request('/api/people');
+  }
+
+  async createPerson(name) {
+    return this.request('/api/people', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  async getPerson(personId) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}`);
+  }
+
+  async updatePerson(personId, updates) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  }
+
+  async deletePerson(personId) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}`, { method: 'DELETE' });
+  }
+
+  async createPersonEntry(personId, entryData = {}) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}/entries`, {
+      method: 'POST',
+      body: JSON.stringify(entryData),
+    });
+  }
+
+  async updatePersonEntry(personId, entryId, sections) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}/entries/${encodeURIComponent(entryId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ sections }),
+    });
+  }
+
+  async deletePersonEntry(personId, entryId) {
+    return this.request(`/api/people/${encodeURIComponent(personId)}/entries/${encodeURIComponent(entryId)}`, { method: 'DELETE' });
   }
 
   // Groups

@@ -1,9 +1,10 @@
 import React from 'react';
-import { MessageCircle, Settings } from 'lucide-react';
+import { MessageCircle, Settings, UsersRound } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 const TABS = [
   { label: 'Разговоры', path: '/groups', icon: MessageCircle },
+  { label: 'Люди', path: '/people', icon: UsersRound },
   { label: 'Настройки', path: '/settings', icon: Settings },
 ];
 
@@ -13,11 +14,13 @@ export const BottomNav = () => {
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md" aria-label="Основная навигация">
-      <div className="mx-auto grid h-16 max-w-md grid-cols-2">
+      <div className="mx-auto grid h-16 max-w-lg grid-cols-3">
         {TABS.map(({ label, path, icon: Icon }) => {
           const active = path === '/groups'
             ? location.pathname === '/groups' || location.pathname.startsWith('/group/') || location.pathname === '/new-conversation'
-            : location.pathname.startsWith('/settings') || location.pathname === '/profile';
+            : path === '/people'
+              ? location.pathname.startsWith('/people')
+              : location.pathname.startsWith('/settings') || location.pathname === '/profile';
           return (
             <button
               key={path}

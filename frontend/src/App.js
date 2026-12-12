@@ -12,6 +12,8 @@ import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import MyQuestionsPage from './pages/MyQuestionsPage';
 import NewConversationPage from './pages/NewConversationPage';
+import PeoplePage from './pages/PeoplePage';
+import PersonDetailPage from './pages/PersonDetailPage';
 
 import './App.css';
 
@@ -99,6 +101,16 @@ function AppRoutes() {
       <Route path="/settings/questions" element={
         <ProtectedRoute>
           <MyQuestionsPage />
+        </ProtectedRoute>
+      } />
+      <Route path="/people" element={
+        <ProtectedRoute>
+          <PeoplePage />
+        </ProtectedRoute>
+      } />
+      <Route path="/people/:personId" element={
+        <ProtectedRoute>
+          <PersonDetailPage />
         </ProtectedRoute>
       } />
 
