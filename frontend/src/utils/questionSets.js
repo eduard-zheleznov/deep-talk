@@ -22,7 +22,7 @@ export const createQuestionEntityId = (prefix, name = '') => createEntityId(pref
 
 const normalizeName = (name) => String(name || '').trim().toLowerCase();
 
-const cleanQuestionText = (line) => (
+export const cleanQuestionText = (line) => (
   String(line || '')
     .trim()
     .replace(/^[-*•]\s+/, '')

@@ -1,0 +1,281 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardPaste, Plus, X } from 'lucide-react';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
+import { Input } from './ui/input';
+import { Label } from './ui/label';
+import { Textarea } from './ui/textarea';
+import { createQuestionEntityId, formatRuCount } from '../utils/questionSets';
+import {
+  buildQuestionSetFromDraft,
+  createCategoryDraft,
+  emptyQuestionDraft,
+  inspectQuestionDraft,
+  mergeQuestionDrafts,
+  parseQuestionImport,
+} from '../utils/questionSetDraft';
+
+const countQuestions = (count) => formatRuCount(count, ['вопрос', 'вопроса', 'вопросов']);
+const countCategories = (count) => formatRuCount(count, ['категория', 'категории', 'категорий']);
+
+const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, generalHint }) => {
+  const [focusId, setFocusId] = useState(null);
+  const addedInput = useRef(null);
+  useEffect(() => {
+    if (focusId) addedInput.current?.focus();
+  }, [focusId]);
+
+  const changeCategory = (categoryId, field, value) => {
+    onChange({
+      ...draft,
+      categories: draft.categories.map((category) => (
+        category.id === categoryId ? { ...category, [field]: value } : category
+      )),
+    });
+  };
+  const addCategory = () => {
+    const category = createCategoryDraft();
+    onChange({ ...draft, categories: [...draft.categories, category] });
+    setFocusId(category.id);
+  };
+
+  return (
+    <>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${id}-general`}>{generalLabel}</Label>
+        <Textarea
+          id={`${id}-general`}
+          aria-describedby={generalHint ? `${id}-general-hint` : undefined}
+          rows={3}
+          className="resize-y"
+          placeholder={generalHint ? 'О чём тебе нравится вспоминать?' : undefined}
+          value={draft.questionText}
+          onChange={(event) => onChange({ ...draft, questionText: event.target.value })}
+        />
+        {generalHint && <p id={`${id}-general-hint`} className="text-xs text-muted-foreground">По одному вопросу на строке</p>}
+      </div>
+
+      {draft.categories.map((category, index) => {
+        const label = `Категория ${index + 1}`;
+        const nameInvalid = invalidCategories.has(category.id) && (!category.name.trim() || category.name.trim().length > 120);
+        const questionsInvalid = invalidCategories.has(category.id) && !nameInvalid;
+        const fieldId = `${id}-${category.id}`;
+
+        return (
+          <fieldset key={category.id} className="min-w-0 space-y-2 border-t border-border pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={`${fieldId}-name`}>{label}</Label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                aria-label={`Убрать категорию ${index + 1}`}
+                title="Убрать категорию"
+                onClick={() => onChange({ ...draft, categories: draft.categories.filter(({ id: itemId }) => itemId !== category.id) })}
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+              </Button>
+            </div>
+            <Input
+              ref={category.id === focusId ? addedInput : undefined}
+              id={`${fieldId}-name`}
+              aria-label={`Название категории ${index + 1}`}
+              aria-invalid={nameInvalid || undefined}
+              maxLength={120}
+              placeholder="Название категории"
+              value={category.name}
+              onChange={(event) => changeCategory(category.id, 'name', event.target.value)}
+            />
+            <Textarea
+              aria-label={`Вопросы категории ${index + 1}`}
+              aria-invalid={questionsInvalid || undefined}
+              aria-describedby={generalHint ? `${id}-general-hint` : undefined}
+              rows={3}
+              className="resize-y"
+              placeholder="Вопросы категории"
+              value={category.questionText}
+              onChange={(event) => changeCategory(category.id, 'questionText', event.target.value)}
+            />
+          </fieldset>
+        );
+      })}
+
+      <Button type="button" variant="outline" onClick={addCategory} className="w-fit gap-2">
+        <Plus aria-hidden="true" className="h-4 w-4" /> Категория
+      </Button>
+    </>
+  );
+};
+
+const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) => {
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState('current');
+  const [draft, setDraft] = useState(emptyQuestionDraft);
+  const [view, setView] = useState('form');
+  const [importText, setImportText] = useState('');
+  const [importDraft, setImportDraft] = useState(null);
+  const [checkedText, setCheckedText] = useState(null);
+  const [validation, setValidation] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [setId] = useState(() => createQuestionEntityId('set'));
+  const [generalId] = useState(() => createQuestionEntityId('subcategory'));
+  const heading = useRef(null);
+  const scrollArea = useRef(null);
+
+  const titles = { form: 'Создать набор вопросов', paste: 'Вставить список', preview: 'Предпросмотр списка' };
+  const stats = useMemo(() => inspectQuestionDraft(view === 'preview' ? importDraft : draft), [draft, importDraft, view]);
+  const invalidCategories = new Set(validation ? stats.invalidCategories.map(({ id }) => id) : []);
+  const summary = view === 'preview' || (view === 'form' && stats.total)
+    ? `${countCategories(stats.parsed.length)} · ${countQuestions(stats.total)}`
+    : '';
+
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    if (scrollArea.current) scrollArea.current.scrollTop = 0;
+  }, [view]);
+
+  const changeView = (next) => {
+    setValidation(false);
+    setError('');
+    setView(next);
+  };
+
+  const preview = () => {
+    if (checkedText !== importText) {
+      setImportDraft(parseQuestionImport(importText));
+      setCheckedText(importText);
+    }
+    changeView('preview');
+  };
+  const finishImport = () => {
+    setValidation(true);
+    if (stats.invalidCategories.length || !stats.total) return;
+    setDraft(mergeQuestionDrafts(draft, importDraft));
+    if (!name.trim() && importDraft.name.length <= 120) setName(importDraft.name);
+    setImportText('');
+    setCheckedText(null);
+    setImportDraft(null);
+    changeView('form');
+  };
+
+  const save = async () => {
+    if (saving) return;
+    setValidation(true);
+    setError('');
+    const payload = buildQuestionSetFromDraft(setId, name, generalId, draft);
+    if (!payload) return;
+
+    setSaving(true);
+    try {
+      await onSave(payload, scope);
+      onClose();
+    } catch (failure) {
+      setError(failure.message || 'Не удалось создать набор. Попробуйте ещё раз.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const validationError = !validation ? '' :
+    view === 'form' && !name.trim() ? 'Введите название набора.' :
+    stats.invalidCategories.length ? 'У каждой категории должны быть название (до 120 символов) и хотя бы один вопрос.' :
+    !stats.total ? 'Добавьте хотя бы один вопрос.' : '';
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+      <DialogContent
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => { event.preventDefault(); heading.current?.focus(); }}
+        onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus?.(); }}
+        className="flex max-h-[92dvh] max-w-xl flex-col gap-0 overflow-hidden p-0"
+      >
+        <DialogHeader className="relative shrink-0 px-12 pb-4 pt-5 text-center">
+          <DialogTitle ref={heading} tabIndex={-1} className="text-center leading-tight focus:outline-none">{titles[view]}</DialogTitle>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="absolute right-2 top-1.5 h-10 w-10"
+            aria-label="Закрыть создание набора"
+            disabled={saving}
+            onClick={onClose}
+          >
+            <X aria-hidden="true" className="h-5 w-5" />
+          </Button>
+        </DialogHeader>
+
+        <fieldset disabled={saving} ref={scrollArea} className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">
+          {view === 'form' && (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-set-name">Название набора</Label>
+                <Input id="new-set-name" maxLength={120} value={name} aria-invalid={validation && !name.trim() || undefined} placeholder="Например, Для друзей" onChange={(event) => setName(event.target.value)} />
+              </div>
+              <DraftFields key="form" draft={draft} onChange={setDraft} id="new-set" generalLabel={draft.categories.length ? 'Вопросы без категории' : 'Вопросы'} invalidCategories={invalidCategories} generalHint />
+              {canAddToAll && (
+                <div className="space-y-1.5 border-t border-border pt-3">
+                  <Label htmlFor="new-set-scope">Где доступен набор</Label>
+                  <select id="new-set-scope" value={scope} onChange={(event) => setScope(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                    <option value="current">Для текущего разговора</option>
+                    <option value="all">Для всех разговоров</option>
+                  </select>
+                </div>
+              )}
+            </>
+          )}
+          {view === 'paste' && (
+            <div className="space-y-2">
+              <Label htmlFor="new-set-import">Текст списка</Label>
+              <Textarea
+                id="new-set-import"
+                value={importText}
+                onChange={(event) => setImportText(event.target.value)}
+                aria-describedby="new-set-import-hint"
+                rows={8}
+                className="resize-y"
+                placeholder={'Детство:\n1. Каким ты был в школе?\n2. Что тебе нравилось дома?'}
+              />
+              <p id="new-set-import-hint" className="text-xs text-muted-foreground">
+                Если в списке есть категории, укажите заголовки отдельными строками. Например: «Детство:».
+              </p>
+            </div>
+          )}
+          {view === 'preview' && (
+            <DraftFields key="preview" draft={importDraft} onChange={setImportDraft} id="import-preview" generalLabel="Вопросы без категории" invalidCategories={invalidCategories} generalHint={false} />
+          )}
+        </fieldset>
+
+        <div className="shrink-0 space-y-2 border-t border-border bg-background px-4 pb-4 pt-3 sm:px-6">
+          {(validationError || error) && <p role="alert" className="text-sm text-destructive">{validationError || error}</p>}
+          {summary && <p role="status" className="text-xs text-muted-foreground">{summary}</p>}
+          <div className="flex flex-wrap justify-end gap-2 [&>button]:min-h-11">
+            {view === 'form' && (
+              <>
+                <Button type="button" variant="outline" onClick={() => changeView('paste')} className="mr-auto gap-2" disabled={saving}>
+                  <ClipboardPaste aria-hidden="true" className="h-4 w-4" /> Вставить список
+                </Button>
+                <Button type="button" onClick={save} disabled={saving}>{saving ? 'Сохраняем…' : 'Создать'}</Button>
+              </>
+            )}
+            {view === 'paste' && (
+              <>
+                <Button type="button" variant="outline" onClick={() => changeView('form')}>Назад</Button>
+                <Button type="button" onClick={preview} disabled={!importText.trim()}>Предпросмотр</Button>
+              </>
+            )}
+            {view === 'preview' && (
+              <>
+                <Button type="button" variant="outline" onClick={() => changeView('paste')}>К тексту</Button>
+                <Button type="button" onClick={finishImport}>Добавить в набор</Button>
+              </>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+export default QuestionSetCreateDialog;

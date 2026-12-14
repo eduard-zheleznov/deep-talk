@@ -1,26 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
-import { RadioGroup, RadioGroupItem } from './ui/radio-group';
 import { Textarea } from './ui/textarea';
+import QuestionSetCreateDialog from './QuestionSetCreateDialog';
 import { Layers3, LockKeyhole, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatRuCount, getSetStats, normalizeQuestionSet, normalizeQuestionSets, parseQuestionSetText } from '../utils/questionSets';
+import { formatRuCount, getSetStats, normalizeQuestionSet, normalizeQuestionSets } from '../utils/questionSets';
 import { canDeleteCategory, canDeleteQuestion, deleteQuestionSetItem, GLOBAL_QUESTION_SET_IDS, updateQuestionSetItem } from '../utils/questionSetEditor';
-
-const EXAMPLE_TEXT = `Что ты любил делать в детстве?
-Какой семейный момент ты чаще всего вспоминаешь?
-
-## Детство
-Каким ты был в школе?
-Что тебе особенно нравилось дома?
-
-## Семейные традиции
-Какая традиция была для тебя важной?`;
 
 const IconAction = ({ label, icon: Icon, onClick, destructive = false, disabled = false }) => (
   <Button
@@ -52,27 +42,14 @@ export const ManageCategories = ({
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [itemEditor, setItemEditor] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const [setName, setSetName] = useState('');
-  const [questionText, setQuestionText] = useState('');
   const [itemName, setItemName] = useState('');
   const [itemQuestion, setItemQuestion] = useState('');
-  const [setScope, setSetScope] = useState('current');
-  const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
+  const createButton = useRef(null);
   const open = controlledOpen ?? internalOpen;
   const setOpen = onOpenChange || setInternalOpen;
 
   const questionSets = useMemo(() => normalizeQuestionSets(categories), [categories]);
-  const parsedPreview = useMemo(() => parseQuestionSetText(questionText, setName), [questionText, setName]);
-  const previewStats = useMemo(() => getSetStats(parsedPreview), [parsedPreview]);
-
-  const startCreate = () => {
-    setSetName('');
-    setQuestionText('');
-    setSetScope('current');
-    setStep(1);
-    setCreateDialogOpen(true);
-  };
 
   const openItemEditor = (type, setId, subcategory = null, questionIndex = null) => {
     const questionSet = questionSets.find((item) => item.id === setId);
@@ -108,33 +85,9 @@ export const ManageCategories = ({
     }
   };
 
-  const saveNewSet = async () => {
-    if (!setName.trim()) {
-      toast.error('Введите название набора');
-      setStep(1);
-      return;
-    }
-
-    const newSet = parseQuestionSetText(questionText, setName.trim());
-    if (newSet.subcategories.length === 0) {
-      toast.error('Добавьте хотя бы один вопрос');
-      return;
-    }
-
-    setSaving(true);
-    try {
-      if (setScope === 'all') {
-        await onUpdateForAllGroups(newSet);
-      } else {
-        await onUpdate([...questionSets, newSet]);
-      }
-      setCreateDialogOpen(false);
-    } catch (error) {
-      toast.error(error.message || 'Не удалось создать набор');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const saveNewSet = (newSet, scope) => scope === 'all' && onUpdateForAllGroups
+    ? onUpdateForAllGroups(newSet)
+    : onUpdate([...questionSets.filter(({ id }) => id !== newSet.id), newSet]);
 
   const requestDelete = (target, questionSet, subcategory = null, questionIndex = null) => {
     const shared = { ...target, setLabel: questionSet.name, categoryLabel: subcategory?.name || '' };
@@ -212,7 +165,7 @@ export const ManageCategories = ({
           </DialogHeader>
 
           <div className="flex min-h-0 flex-1 flex-col px-4 pb-5 sm:px-6">
-            <Button onClick={startCreate} className="mb-3 h-11 flex-shrink-0 gap-2">
+            <Button ref={createButton} onClick={() => setCreateDialogOpen(true)} className="mb-3 h-11 flex-shrink-0 gap-2">
               <Plus className="h-4 w-4" />
               Создать набор вопросов
             </Button>
@@ -339,75 +292,14 @@ export const ManageCategories = ({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={createDialogOpen} onOpenChange={(isOpen) => { setCreateDialogOpen(isOpen); if (!isOpen) setStep(1); }}>
-        <DialogContent className="flex max-h-[92dvh] max-w-xl flex-col overflow-hidden p-0">
-          <button type="button" onClick={() => setCreateDialogOpen(false)} className="absolute right-3 top-3 z-50 rounded-full bg-muted p-2 opacity-80 hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2" aria-label="Закрыть создание набора" title="Закрыть">
-            <X className="h-4 w-4" />
-          </button>
-          <DialogHeader className="px-6 pb-2 pt-6 text-center">
-            <DialogTitle className="text-center">Создать набор вопросов</DialogTitle>
-            <p className="text-sm text-muted-foreground">{step === 1 ? 'Название набора' : step === 2 ? 'Где будет доступен набор' : 'Добавьте вопросы и категории'}</p>
-          </DialogHeader>
-          <div className="flex min-h-0 flex-1 flex-col p-6 pt-2">
-            {step === 1 && (
-              <div className="flex min-h-0 flex-1 flex-col gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="setName">Название набора</Label>
-                  <Input id="setName" placeholder="Например: Разговор с родителями" value={setName} onChange={(event) => setSetName(event.target.value)} className="h-12 text-base" autoFocus />
-                </div>
-                <div className="flex-1" />
-                <Button onClick={() => setStep(2)} className="h-12" disabled={!setName.trim()}>Далее</Button>
-              </div>
-            )}
-
-            {step === 2 && (
-              <div className="flex min-h-0 flex-1 flex-col gap-4">
-                <RadioGroup value={setScope} onValueChange={setSetScope} className="space-y-3">
-                  <div className="flex items-center gap-3 rounded-lg border p-3">
-                    <RadioGroupItem value="current" id="current-set" />
-                    <Label htmlFor="current-set" className="cursor-pointer font-normal">Для текущего разговора</Label>
-                  </div>
-                  <div className="flex items-center gap-3 rounded-lg border p-3">
-                    <RadioGroupItem value="all" id="all-sets" />
-                    <Label htmlFor="all-sets" className="cursor-pointer font-normal">Для всех разговоров</Label>
-                  </div>
-                </RadioGroup>
-                <div className="flex-1" />
-                <div className="flex gap-3">
-                  <Button onClick={() => setStep(1)} variant="outline" className="h-12 flex-1">Назад</Button>
-                  <Button onClick={() => setStep(3)} className="h-12 flex-1">Далее</Button>
-                </div>
-              </div>
-            )}
-
-            {step === 3 && (
-              <div className="flex min-h-0 flex-1 flex-col">
-                <div className="rounded-lg bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                  Оставьте вопросы без заголовка, чтобы собрать их в «Общие вопросы», или добавьте названия категорий строками с ##.
-                </div>
-                <Textarea
-                  id="questionText"
-                  aria-label="Вопросы и категории набора"
-                  placeholder={EXAMPLE_TEXT}
-                  value={questionText}
-                  onChange={(event) => setQuestionText(event.target.value)}
-                  className="my-4 min-h-[220px] flex-1 resize-none text-base"
-                  autoFocus
-                />
-                <div className="space-y-3">
-                  <div className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-                    {countLabel(previewStats.subcategories, ['категория', 'категории', 'категорий'])} · {countLabel(previewStats.totalQuestions, ['вопрос', 'вопроса', 'вопросов'])}
-                  </div>
-                  <div className="flex gap-3">
-                    <Button onClick={() => setStep(2)} variant="outline" className="h-12 flex-1">Назад</Button>
-                    <Button onClick={saveNewSet} className="h-12 flex-1" disabled={saving || previewStats.totalQuestions === 0}>{saving ? 'Сохранение…' : 'Создать'}</Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {createDialogOpen && (
+        <QuestionSetCreateDialog
+          canAddToAll={Boolean(onUpdateForAllGroups)}
+          onClose={() => setCreateDialogOpen(false)}
+          onSave={saveNewSet}
+          returnFocus={() => createButton.current?.focus()}
+        />
+      )}
 
       <Dialog open={!!itemEditor} onOpenChange={(isOpen) => { if (!isOpen) setItemEditor(null); }}>
         <DialogContent className="max-w-lg">

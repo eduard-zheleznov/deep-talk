@@ -99,7 +99,8 @@ export const MyQuestionsPage = () => {
   const addToAllGroups = async (newSet) => {
     await Promise.all(groups.map(async (group) => {
       const config = group.id === selectedGroup.id ? { categories } : await api.getGroupQuestionConfig(group.id);
-      return api.updateGroupQuestionCategories(group.id, [...normalizeQuestionSets(config.categories || []), newSet]);
+      const existingSets = normalizeQuestionSets(config.categories || []);
+      return api.updateGroupQuestionCategories(group.id, [...existingSets.filter(({ id }) => id !== newSet.id), newSet]);
     }));
     const config = await api.getGroupQuestionConfig(selectedGroup.id);
     setCategories(normalizeQuestionSets(config.categories || []));
