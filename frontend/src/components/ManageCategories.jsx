@@ -32,7 +32,13 @@ const countLabel = (count, forms) => formatRuCount(count, forms);
 export const ManageCategories = ({
   categories,
   onUpdate,
-  onUpdateForAllGroups,
+  onCreateSet,
+  groups,
+  selectedGroup,
+  onSelectGroup,
+  loadingSets,
+  loadSetsFailed,
+  onReloadSets,
   canManageGlobalSet = false,
   open: controlledOpen,
   onOpenChange,
@@ -85,12 +91,8 @@ export const ManageCategories = ({
     }
   };
 
-  const saveNewSet = (newSet, scope) => scope === 'all' && onUpdateForAllGroups
-    ? onUpdateForAllGroups(newSet)
-    : onUpdate([...questionSets.filter(({ id }) => id !== newSet.id), newSet]);
-
   const requestDelete = (target, questionSet, subcategory = null, questionIndex = null) => {
-    const shared = { ...target, setLabel: questionSet.name, categoryLabel: subcategory?.name || '' };
+    const shared = { ...target, setLabel: questionSet.name, categoryLabel: subcategory?.name || '', groupName: selectedGroup?.name };
     if (target.type === 'category' && !canDeleteCategory(questionSet)) {
       toast.error('В наборе должна остаться хотя бы одна категория');
       return;
@@ -104,21 +106,25 @@ export const ManageCategories = ({
 
   const deleteDescription = () => {
     if (deleteTarget?.type === 'set') {
-      return `Набор «${deleteTarget.setLabel}» и все его категории и вопросы будут удалены.`;
+      return `Набор «${deleteTarget.setLabel}» будет удалён только из разговора «${deleteTarget.groupName}». В остальных разговорах ничего не изменится.`;
     }
+    const scope = GLOBAL_QUESTION_SET_IDS.has(deleteTarget?.setId)
+      ? 'Изменение затронет общий набор во всех разговорах.'
+      : `Изменение затронет только разговор «${deleteTarget?.groupName}».`;
     if (deleteTarget?.type === 'category') {
-      return `Категория «${deleteTarget.categoryLabel}» и её вопросы будут удалены из набора «${deleteTarget.setLabel}».`;
+      return `Категория «${deleteTarget.categoryLabel}» и её вопросы будут удалены из набора «${deleteTarget.setLabel}». ${scope}`;
     }
     const questionSet = questionSets.find((item) => item.id === deleteTarget?.setId);
     const subcategory = questionSet?.subcategories.find((item) => item.id === deleteTarget?.subcategoryId);
     const removesCategory = subcategory?.questions.length === 1;
     return removesCategory
-      ? `Вопрос будет удалён. Это последний вопрос категории «${deleteTarget?.categoryLabel}», поэтому категория тоже будет удалена.`
-      : `Вопрос будет удалён из категории «${deleteTarget?.categoryLabel}».`;
+      ? `Вопрос будет удалён вместе с категорией «${deleteTarget?.categoryLabel}»: это её последний вопрос. ${scope}`
+      : `Вопрос будет удалён из категории «${deleteTarget?.categoryLabel}». ${scope}`;
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
+  const confirmDelete = async (event) => {
+    event.preventDefault();
+    if (!deleteTarget || saving) return;
     setSaving(true);
     try {
       await onUpdate(deleteQuestionSetItem(questionSets, deleteTarget));
@@ -159,19 +165,35 @@ export const ManageCategories = ({
 
           <DialogHeader className="px-12 pb-3 pt-6 text-center sm:px-6">
             <DialogTitle className="text-center text-base leading-tight sm:text-lg">Настройки наборов и вопросов</DialogTitle>
-            <p className="text-sm text-muted-foreground">
+            {selectedGroup && !loadingSets && !loadSetsFailed && <p className="text-center text-sm text-muted-foreground">
               {countLabel(questionSets.length, ['набор', 'набора', 'наборов'])} · {countLabel(questionSets.reduce((sum, item) => sum + item.subcategories.length, 0), ['категория', 'категории', 'категорий'])}
-            </p>
+            </p>}
           </DialogHeader>
 
           <div className="flex min-h-0 flex-1 flex-col px-4 pb-5 sm:px-6">
+            <div className="mb-3 shrink-0 space-y-1.5">
+              <Label htmlFor="question-settings-group">Разговор</Label>
+              <select id="question-settings-group" value={selectedGroup?.id || ''} onChange={(event) => onSelectGroup(event.target.value)} className="h-10 w-full truncate rounded-md border border-input bg-background px-3 text-base focus-visible:ring-1 focus-visible:ring-ring md:text-sm">
+                <option value="">Выберите разговор</option>
+                {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.is_archived ? ' (архив)' : ''}</option>)}
+              </select>
+            </div>
             <Button ref={createButton} onClick={() => setCreateDialogOpen(true)} className="mb-3 h-11 flex-shrink-0 gap-2">
               <Plus className="h-4 w-4" />
               Создать набор вопросов
             </Button>
 
             <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-              {questionSets.length === 0 ? (
+              {!selectedGroup ? (
+                <p className="p-3 text-center text-sm text-muted-foreground">Выберите разговор, чтобы увидеть его наборы.</p>
+              ) : loadingSets ? (
+                <p role="status" className="p-3 text-center text-sm text-muted-foreground">Загрузка наборов…</p>
+              ) : loadSetsFailed ? (
+                <div className="space-y-2 p-3 text-center">
+                  <p role="alert" className="text-sm text-muted-foreground">Не удалось загрузить наборы.</p>
+                  <Button type="button" variant="outline" onClick={onReloadSets}>Повторить</Button>
+                </div>
+              ) : questionSets.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
                   Наборов вопросов пока нет. Создайте первый набор.
                 </div>
@@ -294,9 +316,10 @@ export const ManageCategories = ({
 
       {createDialogOpen && (
         <QuestionSetCreateDialog
-          canAddToAll={Boolean(onUpdateForAllGroups)}
+          groups={groups}
+          initialDestination={selectedGroup?.id || ''}
           onClose={() => setCreateDialogOpen(false)}
-          onSave={saveNewSet}
+          onSave={onCreateSet}
           returnFocus={() => createButton.current?.focus()}
         />
       )}
@@ -337,13 +360,13 @@ export const ManageCategories = ({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(isOpen) => { if (!isOpen) setDeleteTarget(null); }}>
+      <AlertDialog open={!!deleteTarget} onOpenChange={(isOpen) => { if (!isOpen && !saving) setDeleteTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {deleteTarget?.type === 'set' ? 'Удалить набор?' : deleteTarget?.type === 'category' ? 'Удалить категорию?' : 'Удалить вопрос?'}
             </AlertDialogTitle>
-            <AlertDialogDescription>{deleteDescription()}</AlertDialogDescription>
+            <AlertDialogDescription className="break-words">{deleteDescription()}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>Отмена</AlertDialogCancel>

@@ -17,8 +17,9 @@ import {
 
 const countQuestions = (count) => formatRuCount(count, ['вопрос', 'вопроса', 'вопросов']);
 const countCategories = (count) => formatRuCount(count, ['категория', 'категории', 'категорий']);
+const FieldError = ({ id, children }) => <p id={id} className="text-sm text-destructive">{children}</p>;
 
-const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, generalHint }) => {
+const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, generalHint, generalInvalid }) => {
   const [focusId, setFocusId] = useState(null);
   const addedInput = useRef(null);
   useEffect(() => {
@@ -45,7 +46,8 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
         <Label htmlFor={`${id}-general`}>{generalLabel}</Label>
         <Textarea
           id={`${id}-general`}
-          aria-describedby={generalHint ? `${id}-general-hint` : undefined}
+          aria-invalid={generalInvalid || undefined}
+          aria-describedby={generalInvalid ? `${id}-general-error` : generalHint ? `${id}-general-hint` : undefined}
           rows={3}
           className="resize-y"
           placeholder={generalHint ? 'О чём тебе нравится вспоминать?' : undefined}
@@ -53,12 +55,14 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
           onChange={(event) => onChange({ ...draft, questionText: event.target.value })}
         />
         {generalHint && <p id={`${id}-general-hint`} className="text-xs text-muted-foreground">По одному вопросу на строке</p>}
+        {generalInvalid && <FieldError id={`${id}-general-error`}>Добавьте хотя бы один вопрос.</FieldError>}
       </div>
 
       {draft.categories.map((category, index) => {
         const label = `Категория ${index + 1}`;
-        const nameInvalid = invalidCategories.has(category.id) && (!category.name.trim() || category.name.trim().length > 120);
-        const questionsInvalid = invalidCategories.has(category.id) && !nameInvalid;
+        const invalid = invalidCategories.get(category.id);
+        const nameInvalid = invalid && (!invalid.name || invalid.name.length > 120);
+        const questionsInvalid = invalid && !invalid.questions.length;
         const fieldId = `${id}-${category.id}`;
 
         return (
@@ -82,21 +86,24 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
               id={`${fieldId}-name`}
               aria-label={`Название категории ${index + 1}`}
               aria-invalid={nameInvalid || undefined}
+              aria-describedby={nameInvalid ? `${fieldId}-name-error` : undefined}
               maxLength={120}
               placeholder="Название категории"
               value={category.name}
               onChange={(event) => changeCategory(category.id, 'name', event.target.value)}
             />
+            {nameInvalid && <FieldError id={`${fieldId}-name-error`}>{invalid.name ? 'Сократите название до 120 символов.' : 'Введите название категории.'}</FieldError>}
             <Textarea
               aria-label={`Вопросы категории ${index + 1}`}
               aria-invalid={questionsInvalid || undefined}
-              aria-describedby={generalHint ? `${id}-general-hint` : undefined}
+              aria-describedby={questionsInvalid ? `${fieldId}-questions-error` : generalHint ? `${id}-general-hint` : undefined}
               rows={3}
               className="resize-y"
               placeholder="Вопросы категории"
               value={category.questionText}
               onChange={(event) => changeCategory(category.id, 'questionText', event.target.value)}
             />
+            {questionsInvalid && <FieldError id={`${fieldId}-questions-error`}>Добавьте вопрос в эту категорию или уберите её.</FieldError>}
           </fieldset>
         );
       })}
@@ -108,15 +115,16 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
   );
 };
 
-const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) => {
+const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, returnFocus }) => {
   const [name, setName] = useState('');
-  const [scope, setScope] = useState('current');
+  const [destination, setDestination] = useState(initialDestination);
   const [draft, setDraft] = useState(emptyQuestionDraft);
   const [view, setView] = useState('form');
   const [importText, setImportText] = useState('');
   const [importDraft, setImportDraft] = useState(null);
   const [checkedText, setCheckedText] = useState(null);
   const [validation, setValidation] = useState(false);
+  const [invalidAttempt, setInvalidAttempt] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [setId] = useState(() => createQuestionEntityId('set'));
@@ -126,15 +134,27 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
 
   const titles = { form: 'Создать набор вопросов', paste: 'Вставить список', preview: 'Предпросмотр списка' };
   const stats = useMemo(() => inspectQuestionDraft(view === 'preview' ? importDraft : draft), [draft, importDraft, view]);
-  const invalidCategories = new Set(validation ? stats.invalidCategories.map(({ id }) => id) : []);
+  const invalidCategories = new Map(validation ? stats.invalidCategories.map((category) => [category.id, category]) : []);
+  const generalInvalid = validation && !stats.total && invalidCategories.size === 0;
+  const nameInvalid = validation && !name.trim();
+  const destinationValid = groups.length > 0 && (destination === 'all' || groups.some(({ id }) => id === destination));
+  const destinationInvalid = validation && !destinationValid;
   const summary = view === 'preview' || (view === 'form' && stats.total)
-    ? `${countCategories(stats.parsed.length)} · ${countQuestions(stats.total)}`
+    ? `${countCategories(stats.parsed.length - stats.invalidCategories.length)} · ${countQuestions(stats.total)}`
     : '';
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
     if (scrollArea.current) scrollArea.current.scrollTop = 0;
   }, [view]);
+
+  useEffect(() => {
+    if (invalidAttempt) {
+      const field = scrollArea.current?.querySelector('[aria-invalid="true"]');
+      field?.scrollIntoView({ block: 'center' });
+      field?.focus({ preventScroll: true });
+    }
+  }, [invalidAttempt]);
 
   const changeView = (next) => {
     setValidation(false);
@@ -151,7 +171,10 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
   };
   const finishImport = () => {
     setValidation(true);
-    if (stats.invalidCategories.length || !stats.total) return;
+    if (stats.invalidCategories.length || !stats.total) {
+      setInvalidAttempt((attempt) => attempt + 1);
+      return;
+    }
     setDraft(mergeQuestionDrafts(draft, importDraft));
     if (!name.trim() && importDraft.name.length <= 120) setName(importDraft.name);
     setImportText('');
@@ -165,11 +188,14 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
     setValidation(true);
     setError('');
     const payload = buildQuestionSetFromDraft(setId, name, generalId, draft);
-    if (!payload) return;
+    if (!payload || !destinationValid) {
+      setInvalidAttempt((attempt) => attempt + 1);
+      return;
+    }
 
     setSaving(true);
     try {
-      await onSave(payload, scope);
+      await onSave(payload, destination);
       onClose();
     } catch (failure) {
       setError(failure.message || 'Не удалось создать набор. Попробуйте ещё раз.');
@@ -177,11 +203,6 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
       setSaving(false);
     }
   };
-
-  const validationError = !validation ? '' :
-    view === 'form' && !name.trim() ? 'Введите название набора.' :
-    stats.invalidCategories.length ? 'У каждой категории должны быть название (до 120 символов) и хотя бы один вопрос.' :
-    !stats.total ? 'Добавьте хотя бы один вопрос.' : '';
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
@@ -206,23 +227,34 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
           </Button>
         </DialogHeader>
 
-        <fieldset disabled={saving} ref={scrollArea} className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">
+        <div ref={scrollArea} inert={saving} className="min-h-0 min-w-0 flex-auto space-y-4 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">
           {view === 'form' && (
             <>
               <div className="space-y-1.5">
                 <Label htmlFor="new-set-name">Название набора</Label>
-                <Input id="new-set-name" maxLength={120} value={name} aria-invalid={validation && !name.trim() || undefined} placeholder="Например, Для друзей" onChange={(event) => setName(event.target.value)} />
+                <Input id="new-set-name" maxLength={120} value={name} aria-invalid={nameInvalid || undefined} aria-describedby={nameInvalid ? 'new-set-name-error' : undefined} placeholder="Например, Для друзей" onChange={(event) => setName(event.target.value)} />
+                {nameInvalid && <FieldError id="new-set-name-error">Введите название набора.</FieldError>}
               </div>
-              <DraftFields key="form" draft={draft} onChange={setDraft} id="new-set" generalLabel={draft.categories.length ? 'Вопросы без категории' : 'Вопросы'} invalidCategories={invalidCategories} generalHint />
-              {canAddToAll && (
-                <div className="space-y-1.5 border-t border-border pt-3">
-                  <Label htmlFor="new-set-scope">Где доступен набор</Label>
-                  <select id="new-set-scope" value={scope} onChange={(event) => setScope(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                    <option value="current">Для текущего разговора</option>
-                    <option value="all">Для всех разговоров</option>
-                  </select>
-                </div>
-              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="new-set-scope">Где доступен набор</Label>
+                <select
+                  id="new-set-scope"
+                  value={destination}
+                  onChange={(event) => setDestination(event.target.value)}
+                  aria-invalid={destinationInvalid || undefined}
+                  aria-describedby={destinationInvalid ? 'new-set-scope-error' : destination === 'all' ? 'new-set-scope-hint' : undefined}
+                  className="h-10 w-full truncate rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
+                >
+                  <option value="">Выберите разговор</option>
+                  {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.is_archived ? ' (архив)' : ''}</option>)}
+                  <option value="all">Для всех моих разговоров</option>
+                </select>
+                {destinationInvalid && <FieldError id="new-set-scope-error">Выберите один разговор или все.</FieldError>}
+                {destination === 'all' && <p id="new-set-scope-hint" className="text-xs text-muted-foreground">
+                  {formatRuCount(groups.length, ['разговор', 'разговора', 'разговоров'])}, которыми вы управляете{groups.some(({ is_archived }) => is_archived) ? ', включая архив' : ''}.
+                </p>}
+              </div>
+              <DraftFields key="form" draft={draft} onChange={setDraft} id="new-set" generalLabel={draft.categories.length ? 'Вопросы без категории' : 'Вопросы'} invalidCategories={invalidCategories} generalHint generalInvalid={generalInvalid} />
             </>
           )}
           {view === 'paste' && (
@@ -243,12 +275,12 @@ const QuestionSetCreateDialog = ({ onClose, onSave, canAddToAll, returnFocus }) 
             </div>
           )}
           {view === 'preview' && (
-            <DraftFields key="preview" draft={importDraft} onChange={setImportDraft} id="import-preview" generalLabel="Вопросы без категории" invalidCategories={invalidCategories} generalHint={false} />
+            <DraftFields key="preview" draft={importDraft} onChange={setImportDraft} id="import-preview" generalLabel="Вопросы без категории" invalidCategories={invalidCategories} generalHint={false} generalInvalid={generalInvalid} />
           )}
-        </fieldset>
+        </div>
 
         <div className="shrink-0 space-y-2 border-t border-border bg-background px-4 pb-4 pt-3 sm:px-6">
-          {(validationError || error) && <p role="alert" className="text-sm text-destructive">{validationError || error}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           {summary && <p role="status" className="text-xs text-muted-foreground">{summary}</p>}
           <div className="flex flex-wrap justify-end gap-2 [&>button]:min-h-11">
             {view === 'form' && (

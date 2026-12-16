@@ -17,9 +17,10 @@ export const MyQuestionsPage = () => {
   const isMainAdmin = ADMIN_EMAILS.includes((user?.email || '').toLowerCase());
   const hasAccess = isMainAdmin || user?.subscription_active === true;
   const [groups, setGroups] = useState([]);
-  const [selectedGroup, setSelectedGroup] = useState(null);
-  const [categories, setCategories] = useState([]);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [selectedGroupId, setSelectedGroupId] = useState('');
+  const [loadedSets, setLoadedSets] = useState(null);
+  const [setsError, setSetsError] = useState(null);
+  const [setsReload, setSetsReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
@@ -32,29 +33,12 @@ export const MyQuestionsPage = () => {
       return () => { cancelled = true; };
     }
 
-    const loadQuestionSets = async () => {
+    const loadGroups = async () => {
       setLoading(true);
       setLoadError(false);
-      setEditorOpen(false);
-
       try {
         const loadedGroups = await api.getGroups();
-        if (cancelled) return;
-
-        setGroups(loadedGroups);
-        const activeGroup = loadedGroups.find((group) => !group.is_archived) || loadedGroups[0];
-        if (!activeGroup) {
-          setSelectedGroup(null);
-          setCategories([]);
-          return;
-        }
-
-        const config = await api.getGroupQuestionConfig(activeGroup.id);
-        if (cancelled) return;
-
-        setSelectedGroup(activeGroup);
-        setCategories(normalizeQuestionSets(config.categories || []));
-        setEditorOpen(true);
+        if (!cancelled) setGroups(loadedGroups);
       } catch (error) {
         if (!cancelled) {
           setLoadError(true);
@@ -65,11 +49,34 @@ export const MyQuestionsPage = () => {
       }
     };
 
-    loadQuestionSets();
+    loadGroups();
     return () => { cancelled = true; };
   }, [hasAccess, reloadCount]);
 
+  const editableGroups = groups.filter(({ current_user_role }) => current_user_role === 'host');
+  const selectedGroup = editableGroups.find(({ id }) => id === selectedGroupId);
+  const categories = loadedSets?.id === selectedGroupId ? loadedSets.categories : [];
+  const loadSetsFailed = setsError === selectedGroupId;
+
+  useEffect(() => {
+    if (!hasAccess || !selectedGroupId) return;
+    let cancelled = false;
+    api.getGroupQuestionConfig(selectedGroupId)
+      .then((config) => {
+        if (!cancelled) setLoadedSets({ id: selectedGroupId, categories: normalizeQuestionSets(config.categories) });
+      })
+      .catch(() => { if (!cancelled) setSetsError(selectedGroupId); });
+    return () => { cancelled = true; };
+  }, [hasAccess, selectedGroupId, setsReload]);
+
+  const selectGroup = (id) => {
+    setSelectedGroupId(id);
+    setLoadedSets(null);
+    setSetsError(null);
+  };
+
   const persistCategories = async (updated) => {
+    if (!selectedGroup || loadedSets?.id !== selectedGroup.id) throw new Error('Выберите разговор.');
     const normalized = normalizeQuestionSets(updated);
     const contentShape = (set) => set && ({
       id: set.id,
@@ -87,24 +94,36 @@ export const MyQuestionsPage = () => {
     } catch (error) {
       if (isMainAdmin && JSON.stringify(contentShape(previousGlobal)) !== JSON.stringify(contentShape(updatedGlobal))) {
         const refreshed = await api.getGroupQuestionConfig(selectedGroup.id).catch(() => null);
-        if (refreshed) setCategories(normalizeQuestionSets(refreshed.categories || []));
+        if (refreshed) setLoadedSets({ id: selectedGroup.id, categories: normalizeQuestionSets(refreshed.categories) });
         throw new Error('Общий набор сохранён, но настройки разговора не обновились. Перезагрузите раздел и проверьте выбор тем.');
       }
       throw error;
     }
-    setCategories(normalizeQuestionSets(config.categories || []));
+    setLoadedSets({ id: selectedGroup.id, categories: normalizeQuestionSets(config.categories) });
     toast.success('Мои вопросы обновлены');
   };
 
-  const addToAllGroups = async (newSet) => {
-    await Promise.all(groups.map(async (group) => {
-      const config = group.id === selectedGroup.id ? { categories } : await api.getGroupQuestionConfig(group.id);
-      const existingSets = normalizeQuestionSets(config.categories || []);
-      return api.updateGroupQuestionCategories(group.id, [...existingSets.filter(({ id }) => id !== newSet.id), newSet]);
+  const createSet = async (newSet, destination) => {
+    const targets = destination === 'all' ? editableGroups : editableGroups.filter(({ id }) => id === destination);
+    if (!targets.length) throw new Error('Выберите разговор, которым вы управляете.');
+
+    const results = await Promise.allSettled(targets.map(async (group) => {
+      const config = await api.getGroupQuestionConfig(group.id);
+      const existingSets = normalizeQuestionSets(config.categories);
+      const updated = await api.updateGroupQuestionCategories(group.id, [...existingSets.filter(({ id }) => id !== newSet.id), newSet]);
+      return { id: group.id, categories: normalizeQuestionSets(updated.categories) };
     }));
-    const config = await api.getGroupQuestionConfig(selectedGroup.id);
-    setCategories(normalizeQuestionSets(config.categories || []));
-    toast.success('Набор добавлен во все разговоры');
+    const selectedResult = results.find((result) => result.status === 'fulfilled' && result.value.id === selectedGroupId);
+    if (selectedResult) setLoadedSets(selectedResult.value);
+    const failed = results.filter((result) => result.status === 'rejected');
+    if (failed.length === 1 && targets.length === 1) throw failed[0].reason;
+    if (failed.length) throw new Error(`Сохранено: ${targets.length - failed.length} из ${targets.length}. Нажмите «Создать» ещё раз, чтобы повторить без дубликатов.`);
+    if (destination !== 'all' && destination !== selectedGroupId) {
+      setSelectedGroupId(destination);
+      setLoadedSets(results[0].value);
+      setSetsError(null);
+    }
+    toast.success(destination === 'all' ? 'Набор добавлен во все доступные разговоры' : `Набор создан в разговоре «${targets[0].name}»`);
   };
 
   return (
@@ -128,9 +147,9 @@ export const MyQuestionsPage = () => {
               Повторить
             </button>
           </div>
-        ) : !selectedGroup ? (
+        ) : !editableGroups.length ? (
           <div className="mt-6 rounded-xl border border-border/70 bg-card p-5 text-center shadow-sm">
-            <p className="text-sm text-muted-foreground">Сначала создайте разговор.</p>
+            <p className="text-sm text-muted-foreground">{groups.length ? 'Редактировать наборы можно только в разговорах, которыми вы управляете.' : 'Сначала создайте разговор.'}</p>
             <button type="button" onClick={() => navigate('/groups')} className="mt-3 text-sm font-semibold text-primary hover:underline">
               К разговорам
             </button>
@@ -138,7 +157,23 @@ export const MyQuestionsPage = () => {
         ) : null}
       </main>
       <BottomNav />
-      {selectedGroup && <ManageCategories categories={categories} onUpdate={persistCategories} activeGroupId={selectedGroup.id} allGroups={groups} onUpdateForAllGroups={addToAllGroups} canManageGlobalSet={isMainAdmin} open={editorOpen} onOpenChange={(open) => { setEditorOpen(open); if (!open) navigate('/settings', { replace: true }); }} trigger={null} />}
+      {hasAccess && !loading && !loadError && !!editableGroups.length && (
+        <ManageCategories
+          categories={categories}
+          onUpdate={persistCategories}
+          onCreateSet={createSet}
+          groups={editableGroups}
+          selectedGroup={selectedGroup}
+          onSelectGroup={selectGroup}
+          loadingSets={!!selectedGroup && loadedSets?.id !== selectedGroup.id && !loadSetsFailed}
+          loadSetsFailed={loadSetsFailed}
+          onReloadSets={() => { setSetsError(null); setSetsReload((count) => count + 1); }}
+          canManageGlobalSet={isMainAdmin}
+          open
+          onOpenChange={(open) => { if (!open) navigate('/settings', { replace: true }); }}
+          trigger={null}
+        />
+      )}
     </div>
   );
 };
