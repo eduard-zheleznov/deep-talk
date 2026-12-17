@@ -104,12 +104,16 @@ class GroupQuestionConfig(BaseModel):
         default_factory=lambda: {"used": [], "skipped": []}
     )
     question_priority: Dict[str, Dict[str, int]] = Field(default_factory=dict)
+    stable_history: Optional[Dict[str, List[str]]] = None
 
 class GroupQuestionCategoriesUpdate(BaseModel):
     categories: List[Dict[str, Any]] = Field(default_factory=list)
 
 class GlobalQuestionSetUpdate(BaseModel):
     question_set: Dict[str, Any]
+
+class QuestionLibraryConversations(BaseModel):
+    group_ids: List[str] = Field(default_factory=list, max_length=100)
 
 class PersonCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)

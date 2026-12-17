@@ -20,6 +20,7 @@ import { TimerSection } from '../components/TimerSection';
 import { CategorySelector } from '../components/CategorySelector';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { questionManager } from '../utils/questionManager';
+import { questionMarkKeys } from '../utils/questionHistory';
 import { hasEnabledQuestions, normalizeQuestionSets } from '../utils/questionSets';
 import { CheckSquare, Copy, History, Share2, Users } from 'lucide-react';
 import { toast } from 'sonner';
@@ -104,7 +105,7 @@ const GroupDetailPage = () => {
 
       setGroup(currentGroup);
       setCategories(normalizeQuestionSets(config.categories || []));
-      setHistory(config.history || { used: [], skipped: [] });
+      setHistory(config.stable_history || config.history || { used: [], skipped: [] });
       setQuestionPriority(config.question_priority || {});
       setShowQuestion(false);
       setCurrentQuestion(null);
@@ -129,7 +130,7 @@ const GroupDetailPage = () => {
     try {
       const config = await api.updateGroupQuestionCategories(groupId, normalizedCategories);
       setCategories(normalizeQuestionSets(config.categories || []));
-      setHistory(config.history || { used: [], skipped: [] });
+      setHistory(config.stable_history || config.history || { used: [], skipped: [] });
       setQuestionPriority(config.question_priority || {});
       toast.success('Настройки вопросов сохранены');
     } catch (error) {
@@ -146,14 +147,15 @@ const GroupDetailPage = () => {
       const config = offlineAction
         ? await api.updateGroupQuestionHistoryAction(
           groupId,
-          offlineAction.questionId,
+          offlineAction.questionIds,
           offlineAction.action,
           updatedHistory,
         )
         : await api.updateGroupQuestionHistory(groupId, updatedHistory);
-      setHistory(config.history || updatedHistory);
+      setHistory(config.stable_history || config.history || updatedHistory);
       setQuestionPriority(config.question_priority || questionPriority);
-      return true;
+      if (config.categories) setCategories(normalizeQuestionSets(config.categories));
+      return config;
     } catch (error) {
       setHistory(previousHistory);
       toast.error(error.message || 'Не удалось сохранить историю');
@@ -161,8 +163,8 @@ const GroupDetailPage = () => {
     }
   };
 
-  const selectQuestion = (sourceHistory = history) => {
-    const question = questionManager.getRandomQuestion(categories, sourceHistory, questionPriority);
+  const selectQuestion = (sourceHistory = history, sourceCategories = categories, priority = questionPriority) => {
+    const question = questionManager.getRandomQuestion(sourceCategories, sourceHistory, priority);
 
     if (!question) {
       toast.error('Нет доступных вопросов. Выберите наборы или сбросьте историю.');
@@ -173,46 +175,54 @@ const GroupDetailPage = () => {
     setShowQuestion(true);
   };
 
-  const handleGetQuestion = () => {
-    selectQuestion(history);
+  const handleGetQuestion = async () => {
+    if (!navigator.onLine) return selectQuestion(history);
+    try {
+      const config = await api.getGroupQuestionConfig(groupId);
+      const latest = normalizeQuestionSets(config.categories);
+      const latestHistory = config.stable_history || config.history;
+      setCategories(latest);
+      setHistory(latestHistory);
+      setQuestionPriority(config.question_priority);
+      selectQuestion(latestHistory, latest, config.question_priority);
+    } catch (error) {
+      toast.error(error.message || 'Не удалось обновить вопросы');
+    }
+  };
+
+  const markProgress = (question, status) => {
+    const ids = new Set((question.duplicates || [question]).map(({ serverQuestionId, id }) => serverQuestionId || id));
+    for (const id of ids) api.markQuestion(id, status, groupId).catch(() => {});
   };
 
   const handleMarkUsed = async () => {
     if (!currentQuestion) return;
 
-    const updatedHistory = questionManager.markAsUsed(currentQuestion.id, history);
+    const updatedHistory = questionManager.markAsUsed(currentQuestion, history);
     const saved = await persistHistory(updatedHistory, {
-      questionId: currentQuestion.id,
+      questionIds: questionMarkKeys(currentQuestion),
       action: 'used',
     });
     if (!saved) return;
 
-    api.markQuestion(
-      currentQuestion.serverQuestionId || currentQuestion.id,
-      'completed',
-      groupId,
-    ).catch(() => {});
+    markProgress(currentQuestion, 'completed');
 
-    selectQuestion(updatedHistory);
+    selectQuestion(saved.stable_history || saved.history || updatedHistory, saved.categories, saved.question_priority);
   };
 
   const handleNext = async () => {
     if (!currentQuestion) return;
 
-    const updatedHistory = questionManager.markAsSkipped(currentQuestion.id, history);
+    const updatedHistory = questionManager.markAsSkipped(currentQuestion, history);
     const saved = await persistHistory(updatedHistory, {
-      questionId: currentQuestion.id,
+      questionIds: questionMarkKeys(currentQuestion),
       action: 'skipped',
     });
     if (!saved) return;
 
-    api.markQuestion(
-      currentQuestion.serverQuestionId || currentQuestion.id,
-      'skipped',
-      groupId,
-    ).catch(() => {});
+    markProgress(currentQuestion, 'skipped');
 
-    selectQuestion(updatedHistory);
+    selectQuestion(saved.stable_history || saved.history || updatedHistory, saved.categories, saved.question_priority);
   };
 
   const handleResetHistory = async () => {

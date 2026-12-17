@@ -2,15 +2,16 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
 import { Button } from './ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+import { Checkbox } from './ui/checkbox';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 import QuestionSetCreateDialog from './QuestionSetCreateDialog';
-import { Layers3, LockKeyhole, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Layers3, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatRuCount, getSetStats, normalizeQuestionSet, normalizeQuestionSets } from '../utils/questionSets';
-import { canDeleteCategory, canDeleteQuestion, deleteQuestionSetItem, GLOBAL_QUESTION_SET_IDS, updateQuestionSetItem } from '../utils/questionSetEditor';
+import { canDeleteCategory, canDeleteQuestion, deleteQuestionSetItem, updateQuestionSetItem } from '../utils/questionSetEditor';
 
 const IconAction = ({ label, icon: Icon, onClick, destructive = false, disabled = false }) => (
   <Button
@@ -30,32 +31,51 @@ const IconAction = ({ label, icon: Icon, onClick, destructive = false, disabled 
 const countLabel = (count, forms) => formatRuCount(count, forms);
 
 export const ManageCategories = ({
-  categories,
+  entries,
   onUpdate,
+  onDeleteSet,
   onCreateSet,
+  onAttachSet,
   groups,
-  selectedGroup,
-  onSelectGroup,
-  loadingSets,
-  loadSetsFailed,
-  onReloadSets,
-  canManageGlobalSet = false,
-  open: controlledOpen,
   onOpenChange,
-  trigger,
 }) => {
-  const [internalOpen, setInternalOpen] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [attachment, setAttachment] = useState(null);
+  const [attachedTo, setAttachedTo] = useState([]);
+  const [attachError, setAttachError] = useState('');
   const [itemEditor, setItemEditor] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [itemName, setItemName] = useState('');
   const [itemQuestion, setItemQuestion] = useState('');
   const [saving, setSaving] = useState(false);
   const createButton = useRef(null);
-  const open = controlledOpen ?? internalOpen;
-  const setOpen = onOpenChange || setInternalOpen;
+  const records = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries]);
+  const questionSets = useMemo(() => normalizeQuestionSets(
+    entries.map(({ key, question_set: item }) => ({ ...item, id: key }))
+  ), [entries]);
 
-  const questionSets = useMemo(() => normalizeQuestionSets(categories), [categories]);
+  const startAttachment = (key, created = false) => {
+    setAttachedTo([]);
+    setAttachError('');
+    setAttachment({ key, step: created ? 'created' : 'groups' });
+  };
+  const attach = async () => {
+    setSaving(true);
+    setAttachError('');
+    try {
+      await onAttachSet(attachment.key, attachedTo);
+      setAttachment(null);
+    } catch (error) {
+      setAttachError(error.message || 'Не удалось подключить набор.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const edit = (updated, key) => {
+    const record = records.get(key);
+    const questionSet = updated.find(({ id }) => id === key);
+    return onUpdate(record, { ...questionSet, id: record.question_set.id });
+  };
 
   const openItemEditor = (type, setId, subcategory = null, questionIndex = null) => {
     const questionSet = questionSets.find((item) => item.id === setId);
@@ -79,10 +99,10 @@ export const ManageCategories = ({
 
     setSaving(true);
     try {
-      await onUpdate(updateQuestionSetItem(questionSets, itemEditor, {
+      await edit(updateQuestionSetItem(questionSets, itemEditor, {
         name: itemName,
         question: itemQuestion,
-      }));
+      }), itemEditor.setId);
       setItemEditor(null);
     } catch (error) {
       toast.error(error.message || 'Не удалось сохранить изменения');
@@ -92,7 +112,7 @@ export const ManageCategories = ({
   };
 
   const requestDelete = (target, questionSet, subcategory = null, questionIndex = null) => {
-    const shared = { ...target, setLabel: questionSet.name, categoryLabel: subcategory?.name || '', groupName: selectedGroup?.name };
+    const shared = { ...target, setLabel: questionSet.name, categoryLabel: subcategory?.name || '' };
     if (target.type === 'category' && !canDeleteCategory(questionSet)) {
       toast.error('В наборе должна остаться хотя бы одна категория');
       return;
@@ -106,11 +126,12 @@ export const ManageCategories = ({
 
   const deleteDescription = () => {
     if (deleteTarget?.type === 'set') {
-      return `Набор «${deleteTarget.setLabel}» будет удалён только из разговора «${deleteTarget.groupName}». В остальных разговорах ничего не изменится.`;
+      const record = records.get(deleteTarget.setId);
+      return record?.kind === 'legacy'
+        ? `Эта версия набора «${deleteTarget.setLabel}» будет удалена из ${countLabel(record.group_ids.length, ['разговора', 'разговоров', 'разговоров'])}. История сохранится.`
+        : `Набор «${deleteTarget.setLabel}» исчезнет из твоей библиотеки и всех разговоров, где подключён. История сохранится.`;
     }
-    const scope = GLOBAL_QUESTION_SET_IDS.has(deleteTarget?.setId)
-      ? 'Изменение затронет общий набор во всех разговорах.'
-      : `Изменение затронет только разговор «${deleteTarget?.groupName}».`;
+    const scope = 'Изменение применится во всех разговорах, где подключён этот набор.';
     if (deleteTarget?.type === 'category') {
       return `Категория «${deleteTarget.categoryLabel}» и её вопросы будут удалены из набора «${deleteTarget.setLabel}». ${scope}`;
     }
@@ -127,7 +148,11 @@ export const ManageCategories = ({
     if (!deleteTarget || saving) return;
     setSaving(true);
     try {
-      await onUpdate(deleteQuestionSetItem(questionSets, deleteTarget));
+      if (deleteTarget.type === 'set') {
+        await onDeleteSet(records.get(deleteTarget.setId));
+      } else {
+        await edit(deleteQuestionSetItem(questionSets, deleteTarget), deleteTarget.setId);
+      }
       setDeleteTarget(null);
     } catch (error) {
       toast.error(error.message || 'Не удалось удалить элемент');
@@ -143,19 +168,15 @@ export const ManageCategories = ({
     'question-add': 'Добавить вопрос',
     'question-edit': 'Изменить вопрос',
   }[itemEditor?.type] || 'Изменить');
+  const attachmentRecord = records.get(attachment?.key);
 
   return (
     <>
-      <Dialog open={open} onOpenChange={setOpen}>
-        {trigger !== null && (
-          <DialogTrigger asChild>
-            {trigger || <Button variant="ghost" size="icon" className="rounded-full" aria-label="Настройки вопросов"><Layers3 className="h-5 w-5" /></Button>}
-          </DialogTrigger>
-        )}
-        <DialogContent className="flex max-h-[92dvh] max-w-3xl flex-col overflow-hidden p-0">
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent aria-describedby={undefined} className="flex max-h-[92dvh] max-w-3xl flex-col overflow-hidden p-0">
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={() => onOpenChange(false)}
             className="absolute right-3 top-3 z-50 rounded-full bg-muted p-2 opacity-80 transition-opacity hover:bg-accent hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
             aria-label="Закрыть настройки вопросов"
             title="Закрыть"
@@ -165,35 +186,19 @@ export const ManageCategories = ({
 
           <DialogHeader className="px-12 pb-3 pt-6 text-center sm:px-6">
             <DialogTitle className="text-center text-base leading-tight sm:text-lg">Настройки наборов и вопросов</DialogTitle>
-            {selectedGroup && !loadingSets && !loadSetsFailed && <p className="text-center text-sm text-muted-foreground">
+            <p className="text-center text-sm text-muted-foreground">
               {countLabel(questionSets.length, ['набор', 'набора', 'наборов'])} · {countLabel(questionSets.reduce((sum, item) => sum + item.subcategories.length, 0), ['категория', 'категории', 'категорий'])}
-            </p>}
+            </p>
           </DialogHeader>
 
           <div className="flex min-h-0 flex-1 flex-col px-4 pb-5 sm:px-6">
-            <div className="mb-3 shrink-0 space-y-1.5">
-              <Label htmlFor="question-settings-group">Разговор</Label>
-              <select id="question-settings-group" value={selectedGroup?.id || ''} onChange={(event) => onSelectGroup(event.target.value)} className="h-10 w-full truncate rounded-md border border-input bg-background px-3 text-base focus-visible:ring-1 focus-visible:ring-ring md:text-sm">
-                <option value="">Выберите разговор</option>
-                {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.is_archived ? ' (архив)' : ''}</option>)}
-              </select>
-            </div>
             <Button ref={createButton} onClick={() => setCreateDialogOpen(true)} className="mb-3 h-11 flex-shrink-0 gap-2">
               <Plus className="h-4 w-4" />
               Создать набор вопросов
             </Button>
 
             <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-              {!selectedGroup ? (
-                <p className="p-3 text-center text-sm text-muted-foreground">Выберите разговор, чтобы увидеть его наборы.</p>
-              ) : loadingSets ? (
-                <p role="status" className="p-3 text-center text-sm text-muted-foreground">Загрузка наборов…</p>
-              ) : loadSetsFailed ? (
-                <div className="space-y-2 p-3 text-center">
-                  <p role="alert" className="text-sm text-muted-foreground">Не удалось загрузить наборы.</p>
-                  <Button type="button" variant="outline" onClick={onReloadSets}>Повторить</Button>
-                </div>
-              ) : questionSets.length === 0 ? (
+              {questionSets.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
                   Наборов вопросов пока нет. Создайте первый набор.
                 </div>
@@ -201,12 +206,12 @@ export const ManageCategories = ({
                 <Accordion type="multiple" className="space-y-2">
                   {questionSets.map((questionSet) => {
                     const stats = getSetStats(questionSet);
-                    const isGlobalSet = GLOBAL_QUESTION_SET_IDS.has(questionSet.id);
-                    const isReadOnly = isGlobalSet && !canManageGlobalSet;
+                    const record = records.get(questionSet.id);
+                    const groupNames = groups.filter(({ id }) => record.group_ids.includes(id)).map(({ name }) => name);
 
                     return (
                       <AccordionItem key={questionSet.id} value={questionSet.id} className="overflow-hidden rounded-lg border bg-card px-3 shadow-sm sm:px-4">
-                        <div className="flex items-center gap-1">
+                        <div className="grid items-center sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-2">
                           <AccordionTrigger className="min-w-0 flex-1 gap-2 py-3 hover:no-underline">
                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                               <Layers3 className="h-4 w-4" />
@@ -214,32 +219,29 @@ export const ManageCategories = ({
                             <span className="min-w-0 flex-1 text-left">
                               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                 <span className="break-words font-medium leading-snug">{questionSet.name}</span>
-                                {isGlobalSet && <span className="text-xs font-medium text-muted-foreground">Общий</span>}
                               </span>
                               <span className="mt-1 block text-xs text-muted-foreground">
                                 {countLabel(stats.subcategories, ['категория', 'категории', 'категорий'])} · {countLabel(stats.totalQuestions, ['вопрос', 'вопроса', 'вопросов'])}
                               </span>
+                              {groupNames.length > 0 && (
+                                <span className="mt-1 block break-words text-xs text-muted-foreground" title={groupNames.join(', ')}>
+                                  {groupNames.slice(0, 2).join(', ')}{groupNames.length > 2 ? ` · +${groupNames.length - 2}` : ''}
+                                </span>
+                              )}
                             </span>
                           </AccordionTrigger>
-                          <div className="flex shrink-0 items-center gap-0">
-                            {isReadOnly ? (
-                              <span className="grid h-9 w-9 place-items-center text-muted-foreground" title="Изменять общий набор может главный администратор" aria-label="Общий набор доступен только для просмотра">
-                                <LockKeyhole className="h-4 w-4" />
-                              </span>
-                            ) : (
-                              <>
-                                <IconAction label={`Переименовать набор «${questionSet.name}»`} icon={Pencil} onClick={() => openItemEditor('set', questionSet.id)} />
-                                <IconAction label={`Добавить категорию в набор «${questionSet.name}»`} icon={Plus} onClick={() => openItemEditor('category-add', questionSet.id)} />
-                                {!isGlobalSet && (
-                                  <IconAction
-                                    label={`Удалить набор «${questionSet.name}»`}
-                                    icon={Trash2}
-                                    destructive
-                                    onClick={() => requestDelete({ type: 'set', setId: questionSet.id }, questionSet)}
-                                  />
-                                )}
-                              </>
+                          <div className="flex items-center justify-end gap-1 border-t border-border/60 py-1 sm:border-0">
+                            <IconAction label={`Переименовать набор «${questionSet.name}»`} icon={Pencil} onClick={() => openItemEditor('set', questionSet.id)} />
+                            <IconAction label={`Добавить категорию в набор «${questionSet.name}»`} icon={Plus} onClick={() => openItemEditor('category-add', questionSet.id)} />
+                            {record.kind === 'personal' && groups.length > 0 && (
+                              <IconAction label={`Добавить набор «${questionSet.name}» в разговоры`} icon={Link2} onClick={() => startAttachment(questionSet.id)} />
                             )}
+                            <IconAction
+                              label={`Удалить набор «${questionSet.name}»`}
+                              icon={Trash2}
+                              destructive
+                              onClick={() => requestDelete({ type: 'set', setId: questionSet.id }, questionSet)}
+                            />
                           </div>
                         </div>
 
@@ -259,7 +261,6 @@ export const ManageCategories = ({
                                           {countLabel(subcategory.questions.length, ['вопрос', 'вопроса', 'вопросов'])}
                                         </span>
                                       </AccordionTrigger>
-                                      {!isReadOnly && (
                                         <div className="flex shrink-0 items-center gap-0">
                                           <IconAction label={`Добавить вопрос в категорию «${subcategory.name}»`} icon={Plus} onClick={() => openItemEditor('question-add', questionSet.id, subcategory)} />
                                           <IconAction label={`Изменить категорию «${subcategory.name}»`} icon={Pencil} onClick={() => openItemEditor('category-edit', questionSet.id, subcategory)} />
@@ -271,7 +272,6 @@ export const ManageCategories = ({
                                             onClick={() => requestDelete({ type: 'category', setId: questionSet.id, subcategoryId: subcategory.id }, questionSet, subcategory)}
                                           />
                                         </div>
-                                      )}
                                     </div>
 
                                     <AccordionContent>
@@ -281,7 +281,6 @@ export const ManageCategories = ({
                                           return (
                                             <div key={`${subcategory.id}_${questionIndex}`} className="flex items-start gap-1 rounded-md py-2 pl-2 pr-0 transition-colors hover:bg-muted/40">
                                               <p className="min-w-0 flex-1 break-words pt-1 text-sm leading-relaxed">{question}</p>
-                                              {!isReadOnly && (
                                                 <div className="flex shrink-0 items-center gap-0">
                                                   <IconAction label="Изменить вопрос" icon={Pencil} onClick={() => openItemEditor('question-edit', questionSet.id, subcategory, questionIndex)} />
                                                   <IconAction
@@ -292,7 +291,6 @@ export const ManageCategories = ({
                                                     onClick={() => requestDelete({ type: 'question', setId: questionSet.id, subcategoryId: subcategory.id }, questionSet, subcategory, questionIndex)}
                                                   />
                                                 </div>
-                                              )}
                                             </div>
                                           );
                                         })}
@@ -316,16 +314,53 @@ export const ManageCategories = ({
 
       {createDialogOpen && (
         <QuestionSetCreateDialog
-          groups={groups}
-          initialDestination={selectedGroup?.id || ''}
           onClose={() => setCreateDialogOpen(false)}
-          onSave={onCreateSet}
+          onSave={async (questionSet) => {
+            await onCreateSet(questionSet);
+            startAttachment(questionSet.id, true);
+          }}
           returnFocus={() => createButton.current?.focus()}
         />
       )}
 
+      <Dialog open={Boolean(attachment)} onOpenChange={(value) => { if (!value && !saving) setAttachment(null); }}>
+        <DialogContent className="flex max-h-[88dvh] max-w-lg flex-col">
+          <DialogHeader>
+            <DialogTitle>{attachment?.step === 'created' ? 'Набор создан' : 'Добавить в разговоры'}</DialogTitle>
+            <DialogDescription className="break-words">{attachmentRecord?.question_set.name}</DialogDescription>
+          </DialogHeader>
+          {attachment?.step === 'created' ? (
+            <div className="flex flex-wrap justify-end gap-2">
+              {groups.length > 0 && <Button variant="outline" onClick={() => setAttachment({ ...attachment, step: 'groups' })}>Добавить в разговоры</Button>}
+              <Button onClick={() => setAttachment(null)}>Готово</Button>
+            </div>
+          ) : (
+            <>
+              <div className="min-h-0 space-y-1 overflow-y-auto">
+                {groups.map((group) => {
+                  const connected = attachmentRecord?.group_ids.includes(group.id);
+                  return (
+                    <label key={group.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted">
+                      <Checkbox checked={Boolean(connected) || attachedTo.includes(group.id)} disabled={Boolean(connected) || saving}
+                        onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
+                      <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
+                      {connected && <span className="shrink-0 text-xs text-muted-foreground">Подключён</span>}
+                    </label>
+                  );
+                })}
+              </div>
+              {attachError && <p role="alert" className="text-sm text-destructive">{attachError}</p>}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="outline" onClick={() => setAttachment(null)} disabled={saving}>Отмена</Button>
+                <Button onClick={attach} disabled={saving || !attachedTo.length}>{saving ? 'Подключаем…' : 'Подключить'}</Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!itemEditor} onOpenChange={(isOpen) => { if (!isOpen) setItemEditor(null); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent aria-describedby={undefined} className="max-w-lg">
           <button type="button" onClick={() => setItemEditor(null)} className="absolute right-3 top-3 z-50 rounded-full bg-muted p-2 opacity-80 hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2" aria-label="Закрыть редактирование" title="Закрыть">
             <X className="h-4 w-4" />
           </button>

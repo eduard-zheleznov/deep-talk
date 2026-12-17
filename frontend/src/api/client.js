@@ -6,21 +6,22 @@ const API_URL = process.env.REACT_APP_BACKEND_URL || (
 const CACHE_PREFIX = 'pro_obshenie_api_cache_v1';
 const QUEUE_PREFIX = 'pro_obshenie_offline_queue_v1';
 
-const applyHistoryAction = (history = {}, questionId, action) => {
+const applyHistoryAction = (history = {}, questionIds, action) => {
   const used = Array.isArray(history.used) ? history.used : [];
   const skipped = Array.isArray(history.skipped) ? history.skipped : [];
+  const ids = new Set(questionIds);
 
   if (action === 'used') {
     return {
-      used: used.includes(questionId) ? used : [...used, questionId],
-      skipped: skipped.filter((id) => id !== questionId),
+      used: [...new Set([...used, ...ids])],
+      skipped: skipped.filter((id) => !ids.has(id)),
     };
   }
 
-  if (action === 'skipped' && !used.includes(questionId)) {
+  if (action === 'skipped') {
     return {
       used,
-      skipped: skipped.includes(questionId) ? skipped : [...skipped, questionId],
+      skipped: [...new Set([...skipped, ...questionIds.filter((id) => !used.includes(id))])],
     };
   }
 
@@ -197,7 +198,7 @@ class ApiClient {
   updateCachedQuestionHistory(groupId, history) {
     const endpoint = `/api/groups/${groupId}/question-config`;
     const config = this.readCache(endpoint) || { categories: [] };
-    const updated = { ...config, history };
+    const updated = { ...config, history, stable_history: history };
     this.writeCache(endpoint, updated);
     return updated;
   }
@@ -215,7 +216,7 @@ class ApiClient {
           if (action.type === 'history') {
             const endpoint = `/api/groups/${action.groupId}/question-config`;
             const config = await this.request(endpoint);
-            const history = applyHistoryAction(config.history, action.questionId, action.action);
+            const history = applyHistoryAction(config.stable_history || config.history, action.questionIds || [action.questionId], action.action);
             const saved = await this.request(`/api/groups/${action.groupId}/question-history`, {
               method: 'PUT',
               body: JSON.stringify({ history }),
@@ -384,8 +385,8 @@ class ApiClient {
     });
   }
 
-  async getGroupQuestionConfig(groupId) {
-    return this.request(`/api/groups/${groupId}/question-config`);
+  async getGroupQuestionConfig(groupId, includeLibrary = false) {
+    return this.request(`/api/groups/${groupId}/question-config${includeLibrary ? '?include_library=true' : ''}`);
   }
 
   async updateGroupQuestionCategories(groupId, categories) {
@@ -402,6 +403,32 @@ class ApiClient {
     });
   }
 
+  async getQuestionLibrary() {
+    return this.request('/api/question-library');
+  }
+
+  async createLibraryQuestionSet(questionSet) {
+    return this.request('/api/question-library', { method: 'POST', body: JSON.stringify({ question_set: questionSet }) });
+  }
+
+  async updateLibraryQuestionSet({ key, kind }, questionSet) {
+    const prefix = kind === 'legacy' ? 'legacy/' : '';
+    return this.request(`/api/question-library/${prefix}${encodeURIComponent(key)}`, {
+      method: 'PUT', body: JSON.stringify({ question_set: questionSet }),
+    });
+  }
+
+  async deleteLibraryQuestionSet({ key, kind }) {
+    const prefix = kind === 'legacy' ? 'legacy/' : '';
+    return this.request(`/api/question-library/${prefix}${encodeURIComponent(key)}`, { method: 'DELETE' });
+  }
+
+  async attachLibraryQuestionSet(key, groupIds) {
+    return this.request(`/api/question-library/${encodeURIComponent(key)}/conversations`, {
+      method: 'POST', body: JSON.stringify({ group_ids: groupIds }),
+    });
+  }
+
   async updateGroupQuestionHistory(groupId, history) {
     const config = await this.request(`/api/groups/${groupId}/question-history`, {
       method: 'PUT',
@@ -411,9 +438,9 @@ class ApiClient {
     return config;
   }
 
-  async updateGroupQuestionHistoryAction(groupId, questionId, action, history) {
+  async updateGroupQuestionHistoryAction(groupId, questionIds, action, history) {
     const saveOffline = () => {
-      this.enqueueOfflineAction({ type: 'history', groupId, questionId, action });
+      this.enqueueOfflineAction({ type: 'history', groupId, questionId: questionIds[0], questionIds, action });
       return this.updateCachedQuestionHistory(groupId, history);
     };
 

@@ -15,7 +15,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from './ui/alert-dialog';
-import { getQuestionId, normalizeQuestionSets } from '../utils/questionSets';
+import { normalizeQuestionSets } from '../utils/questionSets';
+import { buildHistoryIndex, getHistoryStatus, parseHistoryText, questionIdentity, questionTextKey } from '../utils/questionHistory';
 
 export const HistoryPanel = ({
   categories,
@@ -35,28 +36,15 @@ export const HistoryPanel = ({
     skipped: Array.isArray(history?.skipped) ? history.skipped : [],
   };
 
-  const getQuestionStatus = (questionId) => {
-    if (safeHistory.used.includes(questionId)) return 'used';
-    if (safeHistory.skipped.includes(questionId)) return 'skipped';
-    return 'new';
-  };
-
   const questionSetsWithStatus = useMemo(() => (
     normalizeQuestionSets(categories).map((questionSet) => {
+      const index = buildHistoryIndex({ used: safeHistory.used, skipped: safeHistory.skipped });
       const subcategories = questionSet.subcategories.map((subcategory) => {
-        const questionsWithStatus = subcategory.questions.map((question, index) => {
-          const questionId = getQuestionId(subcategory, index);
-
-          return {
-            id: questionId,
-            text: question,
-            status: getQuestionStatus(questionId),
-          };
-        });
+        const questionsWithStatus = subcategory.questions.map((_, index) => questionIdentity(subcategory, index));
 
         return {
           ...subcategory,
-          questionsWithStatus,
+          questionsWithStatus: questionsWithStatus.map((question) => ({ ...question, status: getHistoryStatus(question, index) })),
         };
       });
 
@@ -66,6 +54,21 @@ export const HistoryPanel = ({
       };
     })
   ), [categories, safeHistory.used, safeHistory.skipped]);
+
+  const currentQuestions = questionSetsWithStatus.flatMap(({ subcategories }) => (
+    subcategories.flatMap(({ questionsWithStatus }) => questionsWithStatus)
+  ));
+  const currentIds = new Set(currentQuestions.map(({ stableId }) => stableId));
+  const currentTexts = new Set(currentQuestions.map(({ text }) => questionTextKey(text)));
+  const oldQuestions = new Map();
+  for (const [status, keys] of [['used', safeHistory.used], ['skipped', safeHistory.skipped]]) {
+    for (const key of keys) {
+      const parsed = parseHistoryText(key);
+      if (parsed && !currentIds.has(parsed.id) && !currentTexts.has(parsed.text) && !oldQuestions.has(parsed.text)) {
+        oldQuestions.set(parsed.text, { status, text: parsed.text, stableId: parsed.id });
+      }
+    }
+  }
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -117,7 +120,19 @@ export const HistoryPanel = ({
           </div>
 
           <ScrollArea className="h-[calc(100vh-200px)]">
-            {questionSetsWithStatus.length === 0 ? (
+            {oldQuestions.size > 0 && (
+              <div className="mb-3 space-y-2 rounded-lg border p-3">
+                <p className="font-medium">Вопросы из удалённых наборов</p>
+                {[...oldQuestions.values()].map((question) => (
+                  <div key={question.text} className="flex items-start gap-2 rounded-md bg-muted/40 p-2">
+                    {question.status === 'used' ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-label="Обсуждён" /> : <ArrowRight className="mt-0.5 h-4 w-4 shrink-0" aria-label="Пропущен" />}
+                    <span className="min-w-0 flex-1 break-words text-sm">{question.text}</span>
+                    <Button onClick={() => onUnmarkQuestion(question)} variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Снять отметку"><RotateCcw className="h-3 w-3" /></Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {questionSetsWithStatus.length === 0 && oldQuestions.size === 0 ? (
               <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
                 Наборы вопросов пока не созданы.
               </div>
@@ -177,7 +192,7 @@ export const HistoryPanel = ({
                                       
                                       {question.status !== 'new' && (
                                         <Button
-                                          onClick={() => onUnmarkQuestion(question.id)}
+                                          onClick={() => onUnmarkQuestion({ ...question, duplicates: currentQuestions.filter((other) => questionTextKey(other.text) === questionTextKey(question.text)) })}
                                           variant="ghost"
                                           size="icon"
                                           className="h-8 w-8 flex-shrink-0"

@@ -1,15 +1,16 @@
 import {
-  getQuestionId,
   normalizeQuestionSets,
   parseQuestionSetText,
 } from './questionSets';
+import { buildHistoryIndex, historyContains, historyMatchesQuestion, questionIdentity, questionMarkKeys, questionTextKey } from './questionHistory';
 
 // Question management logic
 
 export const questionManager = {
   // Get available questions based on selected sets, subcategories and history
   getAvailableQuestions(questionSets, history) {
-    const availableQuestions = [];
+    const matches = new Map();
+    const known = buildHistoryIndex(history);
 
     normalizeQuestionSets(questionSets).forEach((questionSet) => {
       if (questionSet.enabled === false) return;
@@ -20,13 +21,11 @@ export const questionManager = {
         const disabledQuestions = subcategory.disabledQuestions || [];
 
         subcategory.questions.forEach((question, index) => {
-          const questionId = getQuestionId(subcategory, index);
-          
-          // Only include if not marked as used
-          if (!history.used.includes(questionId) && !disabledQuestions.includes(index)) {
-            availableQuestions.push({
-              id: questionId,
-              text: question,
+          const textKey = questionTextKey(question);
+          if (!matches.has(textKey)) matches.set(textKey, []);
+          matches.get(textKey).push({
+              ...questionIdentity(subcategory, index),
+              active: !disabledQuestions.includes(index),
               setId: questionSet.id,
               questionSetId: questionSet.id,
               questionSetName: questionSet.name,
@@ -36,13 +35,16 @@ export const questionManager = {
               subcategoryName: subcategory.name,
               serverQuestionId: subcategory.questionIds?.[index],
               index,
-            });
-          }
+          });
         });
       });
     });
     
-    return availableQuestions;
+    return [...matches.values()].flatMap((duplicates) => {
+      const first = duplicates.find(({ active }) => active);
+      return !first || duplicates.some((record) => historyContains(known.used, record))
+        ? [] : [{ ...first, duplicates }];
+    });
   },
 
   // Prefer questions seen by the fewest current members. A completion has
@@ -54,17 +56,14 @@ export const questionManager = {
       return null;
     }
     
-    const getPriority = (question) => {
-      const priorityId = question.serverQuestionId || question.id;
-      const saved = questionPriority[priorityId] || {};
+    const known = buildHistoryIndex(history);
+    const getPriority = ({ duplicates }) => duplicates.reduce((result, record) => {
+      const saved = questionPriority[record.serverQuestionId || record.id] || {};
       return {
-        completed: Math.max(0, Number(saved.completed_count) || 0),
-        skipped: Math.max(
-          history.skipped.includes(question.id) ? 1 : 0,
-          Math.max(0, Number(saved.skipped_count) || 0),
-        ),
+        completed: Math.max(result.completed, Number(saved.completed_count) || 0),
+        skipped: Math.max(result.skipped, Number(saved.skipped_count) || 0, historyContains(known.skipped, record) ? 1 : 0),
       };
-    };
+    }, { completed: 0, skipped: 0 });
     const ranked = available.map((question) => ({ question, ...getPriority(question) }));
     const best = ranked.reduce((current, candidate) => {
       if (!current) return candidate;
@@ -82,22 +81,19 @@ export const questionManager = {
 
   // Mark question as used
   markAsUsed(questionId, history) {
-    if (!history.used.includes(questionId)) {
-      return {
-        ...history,
-        used: [...history.used, questionId],
-        skipped: history.skipped.filter(id => id !== questionId),
-      };
-    }
-    return history;
+    return {
+      ...history,
+      used: [...new Set([...history.used, ...questionMarkKeys(questionId)])],
+      skipped: history.skipped.filter((key) => !historyMatchesQuestion(key, questionId)),
+    };
   },
 
   // Mark question as skipped
   markAsSkipped(questionId, history) {
-    if (!history.skipped.includes(questionId) && !history.used.includes(questionId)) {
+    if (!history.used.some((key) => historyMatchesQuestion(key, questionId))) {
       return {
         ...history,
-        skipped: [...history.skipped, questionId],
+        skipped: [...new Set([...history.skipped, ...questionMarkKeys(questionId)])],
       };
     }
     return history;
@@ -106,8 +102,8 @@ export const questionManager = {
   // Unmark question (remove from used/skipped)
   unmarkQuestion(questionId, history) {
     return {
-      used: history.used.filter(id => id !== questionId),
-      skipped: history.skipped.filter(id => id !== questionId),
+      used: history.used.filter((key) => !historyMatchesQuestion(key, questionId)),
+      skipped: history.skipped.filter((key) => !historyMatchesQuestion(key, questionId)),
     };
   },
 

@@ -76,3 +76,36 @@ describe('question priority', () => {
     expect(selected.id).not.toBe('category_0');
   });
 });
+
+describe('library history and duplicate questions', () => {
+  const build = (setId, questionId, text) => ({
+    id: setId, name: setId, enabled: true,
+    subcategories: [{ id: setId + '-category', name: 'Тема', questions: [text], questionIds: [questionId] }],
+  });
+  const first = build('one', 'q1', 'Что тебе  запомнилось?');
+  const copy = build('two', 'q2', 'Что тебе запомнилось?');
+  const empty = { used: [], skipped: [] };
+
+  test('offers duplicates once and keeps them used when one set is deleted', () => {
+    const available = questionManager.getAvailableQuestions([first, copy], empty);
+    expect(available).toHaveLength(1);
+    const history = questionManager.markAsUsed(available[0], empty);
+    expect(questionManager.getAvailableQuestions([copy], history)).toEqual([]);
+  });
+
+  test('editing or reordering a marked question does not turn it into a new question', () => {
+    const history = questionManager.markAsUsed(questionManager.getAvailableQuestions([first], empty)[0], empty);
+    const reordered = build('one', 'q1', 'Новая формулировка?');
+    reordered.subcategories[0].questions.unshift('Действительно новый вопрос?');
+    reordered.subcategories[0].questionIds.unshift('new');
+
+    expect(questionManager.getAvailableQuestions([reordered], history).map(({ serverQuestionId }) => serverQuestionId)).toEqual(['new']);
+  });
+
+  test('a skip follows the same stable question after its text is edited', () => {
+    const history = questionManager.markAsSkipped(questionManager.getAvailableQuestions([first], empty)[0], empty);
+    const renamed = build('one', 'q1', 'Новая формулировка?');
+    const newSet = build('other', 'q3', 'Вопрос без истории?');
+    expect(questionManager.getRandomQuestion([renamed, newSet], history).serverQuestionId).toBe('q3');
+  });
+});

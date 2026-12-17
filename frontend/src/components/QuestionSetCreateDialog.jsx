@@ -19,7 +19,7 @@ const countQuestions = (count) => formatRuCount(count, ['вопрос', 'воп�
 const countCategories = (count) => formatRuCount(count, ['категория', 'категории', 'категорий']);
 const FieldError = ({ id, children }) => <p id={id} className="text-sm text-destructive">{children}</p>;
 
-const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, generalHint, generalInvalid }) => {
+const DraftFields = ({ draft, onChange, id, invalidCategories, generalHint, generalInvalid }) => {
   const [focusId, setFocusId] = useState(null);
   const addedInput = useRef(null);
   useEffect(() => {
@@ -42,8 +42,11 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
 
   return (
     <>
+      <Button type="button" variant="outline" onClick={addCategory} className="w-fit gap-2">
+        <Plus aria-hidden="true" className="h-4 w-4" /> Категория
+      </Button>
       <div className="space-y-1.5">
-        <Label htmlFor={`${id}-general`}>{generalLabel}</Label>
+        <Label htmlFor={`${id}-general`}>Вопросы без категории</Label>
         <Textarea
           id={`${id}-general`}
           aria-invalid={generalInvalid || undefined}
@@ -108,16 +111,12 @@ const DraftFields = ({ draft, onChange, id, generalLabel, invalidCategories, gen
         );
       })}
 
-      <Button type="button" variant="outline" onClick={addCategory} className="w-fit gap-2">
-        <Plus aria-hidden="true" className="h-4 w-4" /> Категория
-      </Button>
     </>
   );
 };
 
-const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, returnFocus }) => {
+const QuestionSetCreateDialog = ({ onClose, onSave, returnFocus }) => {
   const [name, setName] = useState('');
-  const [destination, setDestination] = useState(initialDestination);
   const [draft, setDraft] = useState(emptyQuestionDraft);
   const [view, setView] = useState('form');
   const [importText, setImportText] = useState('');
@@ -127,7 +126,7 @@ const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, 
   const [invalidAttempt, setInvalidAttempt] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [setId] = useState(() => createQuestionEntityId('set'));
+  const [setId] = useState(() => `library_${crypto.randomUUID().replace(/-/g, '')}`);
   const [generalId] = useState(() => createQuestionEntityId('subcategory'));
   const heading = useRef(null);
   const scrollArea = useRef(null);
@@ -137,8 +136,6 @@ const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, 
   const invalidCategories = new Map(validation ? stats.invalidCategories.map((category) => [category.id, category]) : []);
   const generalInvalid = validation && !stats.total && invalidCategories.size === 0;
   const nameInvalid = validation && !name.trim();
-  const destinationValid = groups.length > 0 && (destination === 'all' || groups.some(({ id }) => id === destination));
-  const destinationInvalid = validation && !destinationValid;
   const summary = view === 'preview' || (view === 'form' && stats.total)
     ? `${countCategories(stats.parsed.length - stats.invalidCategories.length)} · ${countQuestions(stats.total)}`
     : '';
@@ -188,14 +185,14 @@ const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, 
     setValidation(true);
     setError('');
     const payload = buildQuestionSetFromDraft(setId, name, generalId, draft);
-    if (!payload || !destinationValid) {
+    if (!payload) {
       setInvalidAttempt((attempt) => attempt + 1);
       return;
     }
 
     setSaving(true);
     try {
-      await onSave(payload, destination);
+      await onSave(payload);
       onClose();
     } catch (failure) {
       setError(failure.message || 'Не удалось создать набор. Попробуйте ещё раз.');
@@ -235,26 +232,7 @@ const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, 
                 <Input id="new-set-name" maxLength={120} value={name} aria-invalid={nameInvalid || undefined} aria-describedby={nameInvalid ? 'new-set-name-error' : undefined} placeholder="Например, Для друзей" onChange={(event) => setName(event.target.value)} />
                 {nameInvalid && <FieldError id="new-set-name-error">Введите название набора.</FieldError>}
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="new-set-scope">Где доступен набор</Label>
-                <select
-                  id="new-set-scope"
-                  value={destination}
-                  onChange={(event) => setDestination(event.target.value)}
-                  aria-invalid={destinationInvalid || undefined}
-                  aria-describedby={destinationInvalid ? 'new-set-scope-error' : destination === 'all' ? 'new-set-scope-hint' : undefined}
-                  className="h-10 w-full truncate rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
-                >
-                  <option value="">Выберите разговор</option>
-                  {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.is_archived ? ' (архив)' : ''}</option>)}
-                  <option value="all">Для всех моих разговоров</option>
-                </select>
-                {destinationInvalid && <FieldError id="new-set-scope-error">Выберите один разговор или все.</FieldError>}
-                {destination === 'all' && <p id="new-set-scope-hint" className="text-xs text-muted-foreground">
-                  {formatRuCount(groups.length, ['разговор', 'разговора', 'разговоров'])}, которыми вы управляете{groups.some(({ is_archived }) => is_archived) ? ', включая архив' : ''}.
-                </p>}
-              </div>
-              <DraftFields key="form" draft={draft} onChange={setDraft} id="new-set" generalLabel={draft.categories.length ? 'Вопросы без категории' : 'Вопросы'} invalidCategories={invalidCategories} generalHint generalInvalid={generalInvalid} />
+              <DraftFields key="form" draft={draft} onChange={setDraft} id="new-set" invalidCategories={invalidCategories} generalHint generalInvalid={generalInvalid} />
             </>
           )}
           {view === 'paste' && (
@@ -275,7 +253,7 @@ const QuestionSetCreateDialog = ({ onClose, onSave, groups, initialDestination, 
             </div>
           )}
           {view === 'preview' && (
-            <DraftFields key="preview" draft={importDraft} onChange={setImportDraft} id="import-preview" generalLabel="Вопросы без категории" invalidCategories={invalidCategories} generalHint={false} generalInvalid={generalInvalid} />
+            <DraftFields key="preview" draft={importDraft} onChange={setImportDraft} id="import-preview" invalidCategories={invalidCategories} generalHint={false} generalInvalid={generalInvalid} />
           )}
         </div>
 

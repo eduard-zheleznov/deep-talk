@@ -110,7 +110,7 @@ def test_global_catalog_payload_keeps_only_shared_content():
     assert saved["subcategories"][0]["disabledQuestions"] == []
 
 
-def test_only_main_admin_can_update_global_catalog(monkeypatch):
+def test_old_endpoint_cannot_change_the_global_template(monkeypatch):
     class Collection:
         def __init__(self):
             self.saved = None
@@ -134,7 +134,7 @@ def test_only_main_admin_can_update_global_catalog(monkeypatch):
         asyncio.run(update_global_parent_question_set(payload, SimpleNamespace(email="someone@example.com")))
     assert error.value.status_code == 403
 
-    response = asyncio.run(update_global_parent_question_set(payload, SimpleNamespace(email="INFO@BIZ-VIP.RU")))
-    assert response["question_set"]["id"] == "set_for_parents"
-    assert collection.saved[0] == {"id": "set_for_parents"}
-    assert collection.saved[2] is True
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(update_global_parent_question_set(payload, SimpleNamespace(email="INFO@BIZ-VIP.RU")))
+    assert error.value.status_code == 410
+    assert collection.saved is None

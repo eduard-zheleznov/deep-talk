@@ -26,6 +26,7 @@ export const NewConversationPage = () => {
   const [name, setName] = useState('');
   const [group, setGroup] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [savingThemes, setSavingThemes] = useState(false);
   const [categories, setCategories] = useState([]);
   const [themesOpen, setThemesOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -40,9 +41,7 @@ export const NewConversationPage = () => {
     setCreating(true);
     try {
       const created = await api.createGroup(name.trim());
-      const config = await api.getGroupQuestionConfig(created.id);
       setGroup(created);
-      setCategories(normalizeQuestionSets(config.categories || []));
       return created;
     } catch (error) {
       toast.error(error.message || 'Не удалось создать разговор');
@@ -66,18 +65,27 @@ export const NewConversationPage = () => {
 
   const handleThemes = async () => {
     const current = await ensureGroup();
-    if (current) setThemesOpen(true);
+    if (!current) return;
+    try {
+      const config = await api.getGroupQuestionConfig(current.id, true);
+      setCategories(normalizeQuestionSets(config.categories || []));
+      setThemesOpen(true);
+    } catch (error) {
+      toast.error(error.message || 'Не удалось загрузить наборы вопросов');
+    }
   };
 
   const updateThemes = async (updated) => {
     const normalized = normalizeQuestionSets(updated);
-    setCategories(normalized);
+    setSavingThemes(true);
     try {
       const config = await api.updateGroupQuestionCategories(group.id, normalized);
       setCategories(normalizeQuestionSets(config.categories || []));
       toast.success('Темы сохранены');
     } catch (error) {
       toast.error(error.message || 'Не удалось сохранить темы');
+    } finally {
+      setSavingThemes(false);
     }
   };
 
@@ -130,14 +138,14 @@ export const NewConversationPage = () => {
           <Input id="conversation-name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(group)} maxLength={80} autoFocus className="mt-2 h-12 text-center" placeholder="Мама / Анна / Друзья" />
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleThemes} disabled={creating}><CheckSquare className="mr-2 h-5 w-5" />Выбрать темы</Button>
-            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleInvite} disabled={creating}><UserPlus className="mr-2 h-5 w-5" />Пригласить участников</Button>
+            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleThemes} disabled={creating || savingThemes}><CheckSquare className="mr-2 h-5 w-5" />Выбрать темы</Button>
+            <Button type="button" variant="outline" className="h-12 justify-center" onClick={handleInvite} disabled={creating || savingThemes}><UserPlus className="mr-2 h-5 w-5" />Пригласить участников</Button>
           </div>
-          <Button type="button" variant="outline" className="mt-6 h-12 w-full rounded-xl text-base" onClick={saveConversation} disabled={creating || !name.trim()}>
+          <Button type="button" variant="outline" className="mt-6 h-12 w-full rounded-xl text-base" onClick={saveConversation} disabled={creating || savingThemes || !name.trim()}>
             <Save className="mr-2 h-5 w-5" />Сохранить
           </Button>
-          <Button type="button" className="mt-3 h-12 w-full rounded-xl text-base" onClick={startConversation} disabled={creating || !name.trim()}>
-            {creating ? 'Создаём…' : 'Начать разговор'}
+          <Button type="button" className="mt-3 h-12 w-full rounded-xl text-base" onClick={startConversation} disabled={creating || savingThemes || !name.trim()}>
+            {creating ? 'Создаём…' : savingThemes ? 'Сохраняем темы…' : 'Начать разговор'}
           </Button>
         </div>
       </main>

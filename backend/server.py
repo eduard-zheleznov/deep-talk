@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo.errors import AutoReconnect, NetworkTimeout, ServerSelectionTimeoutError
+from pymongo.errors import AutoReconnect, DuplicateKeyError, NetworkTimeout, ServerSelectionTimeoutError
 import os
 import logging
 from pathlib import Path
@@ -23,7 +23,7 @@ from models import (
     UserCreate, UserLogin, UserResponse, UserUpdate, UserInDB,
     GroupCreate, GroupResponse, GroupInDB, GroupRole, GroupRoleUpdate, GroupArchiveUpdate,
     GroupQuestionConfig, GroupQuestionCategoriesUpdate, GroupQuestionHistoryUpdate,
-    GlobalQuestionSetUpdate, PersonCreate, PersonSettingsUpdate, PersonEntryCreate, PersonEntryUpdate,
+    GlobalQuestionSetUpdate, QuestionLibraryConversations, PersonCreate, PersonSettingsUpdate, PersonEntryCreate, PersonEntryUpdate,
     QuestionResponse, QuestionInDB, QuestionStatus,
     UserQuestionProgress, NextQuestionResponse,
     Token
@@ -31,7 +31,11 @@ from models import (
 from auth import (
     get_password_hash, verify_password, create_access_token, decode_access_token
 )
-from question_priority import aggregate_question_priority, priority_key
+from question_priority import aggregate_question_priority
+from question_library import (
+    LIBRARY_ID, PRESET_IDS, apply_selection, catalog_content, legacy_identity, legacy_sets,
+    pool_questions, preset_library_id, selection_settings, stabilize_history, validate_catalog_content,
+)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -51,6 +55,7 @@ questions_collection = db.questions
 user_questions_collection = db.user_questions
 invites_collection = db.group_invites
 global_question_sets_collection = db.global_question_sets
+question_library_collection = db.question_library
 people_collection = db.people
 
 DEFAULT_PERSON_TEMPLATE = [
@@ -80,6 +85,10 @@ async def app_lifespan(_app):
         )
     except Exception:
         logging.exception("Could not create the private people index")
+    try:
+        await question_library_collection.create_index("owner_id", name="question_library_owner")
+    except Exception:
+        logging.exception("Could not create the question library index")
     yield
 
 # Create the main app
@@ -332,6 +341,90 @@ async def get_global_parent_question_set() -> dict:
     return saved
 
 
+async def get_question_presets() -> dict:
+    questions = await questions_collection.find({}).to_list(1000)
+    base = build_default_question_categories(questions)[0]
+    return {base["id"]: base, PARENT_QUESTION_SET["id"]: await get_global_parent_question_set()}
+
+
+def make_library_preset(owner_id: str, source: dict) -> dict:
+    key = preset_library_id(owner_id, source["id"])
+    return {"_id": key, "owner_id": owner_id, "preset": source["id"],
+            "content": {**catalog_content(source), "id": key}}
+
+
+async def owned_question_library(owner_id: str, presets: dict) -> dict:
+    entries = {item["_id"]: item for item in (
+        await question_library_collection.find({"owner_id": owner_id}).to_list(None)
+    )}
+    for preset in presets.values():
+        virtual = make_library_preset(owner_id, preset)
+        entries.setdefault(virtual["_id"], virtual)
+    return entries
+
+
+async def library_admin_groups(user_id: str) -> list:
+    groups = await groups_collection.find({"member_ids": user_id}).to_list(None)
+    return [group for group in groups if normalize_member_roles(group).get(user_id) == GroupRole.HOST.value]
+
+
+def scoped_legacy_sets(group: dict, presets: dict) -> list:
+    categories = group.get("question_categories")
+    return [
+        item for item in legacy_sets(categories or [])
+        if item.get("id") != PRESET_IDS[1] and item.get("subcategories")
+        and (item.get("id") != PRESET_IDS[0] or legacy_identity(item) != legacy_identity(presets[PRESET_IDS[0]]))
+    ]
+
+
+def library_group_summary(group: dict, user_id: str) -> dict:
+    return {"id": group["id"], "name": group["name"], "is_archived": user_id in group.get("archived_by", [])}
+
+
+def inherits_preset(group: dict, source: dict, owner_id: str) -> bool:
+    if group.get("creator_id") != owner_id:
+        return False
+    raw = group.get("question_categories")
+    if raw is None or source["id"] == PRESET_IDS[1]:
+        return True
+    return any(item.get("id") == source["id"] and legacy_identity(item) == legacy_identity(source)
+               for item in legacy_sets(raw))
+
+
+async def list_question_library_data(user_id: str) -> dict:
+    presets = await get_question_presets()
+    owned = await owned_question_library(user_id, presets)
+    groups = await library_admin_groups(user_id)
+    result = []
+    for key, item in owned.items():
+        if item.get("deleted") or not item["content"]["subcategories"]:
+            continue
+        source = presets.get(item.get("preset"))
+        connected = []
+        for group in groups:
+            linked = (group.get("question_library_settings") or {}).get(key)
+            if linked is not None:
+                connected.append(group["id"])
+            elif source and inherits_preset(group, source, user_id):
+                raw = next((value for value in (group.get("question_categories") or [])
+                            if value.get("id") == source["id"]), {})
+                if raw.get("enabled", source.get("enabled", False)):
+                    connected.append(group["id"])
+        result.append({"key": key, "kind": "personal", "question_set": apply_selection(item["content"], {}),
+                       "group_ids": connected})
+
+    legacy = {}
+    for group in groups:
+        for item in scoped_legacy_sets(group, presets):
+            key = legacy_identity(item)
+            row = legacy.setdefault(key, {"key": key, "kind": "legacy",
+                                         "question_set": apply_selection(catalog_content(item), {}),
+                                         "group_ids": []})
+            row["group_ids"].append(group["id"])
+    return {"sets": result + list(legacy.values()),
+            "conversations": [library_group_summary(group, user_id) for group in groups]}
+
+
 def include_global_question_sets(categories: List[dict], global_set: Optional[dict] = None) -> List[dict]:
     """Expose shared sets to every conversation without enabling them by default."""
     global_set = global_set or PARENT_QUESTION_SET
@@ -429,10 +522,40 @@ async def get_group_question_config_data(group: dict) -> dict:
         await groups_collection.update_one({"id": group["id"]}, {"$set": updates})
         group.update(updates)
 
+    effective = include_global_question_sets(categories, global_parent_set)
+    linked = group.get("question_library_settings") or {}
+    preset_keys = {key: preset_library_id(group["creator_id"], key) for key in PRESET_IDS}
+    records = await question_library_collection.find({"_id": {"$in": list(set(preset_keys.values()) | linked.keys())}}).to_list(None)
+    library = {record["_id"]: record for record in records}
+
+    resolved = []
+    for item in effective:
+        preset_key = preset_keys.get(item.get("id"))
+        personal = library.get(preset_key)
+        if personal is None:
+            # The original preset is still available until its owner changes it.
+            if preset_key not in linked:
+                resolved.append(item)
+            continue
+        if item.get("id") == PRESET_IDS[0]:
+            base = build_default_question_categories(await questions_collection.find({}).to_list(1000))[0]
+            if legacy_identity(item) != legacy_identity(base):
+                resolved.append(item)
+                continue
+        if not personal.get("deleted") and preset_key not in linked:
+            resolved.append(apply_selection({**personal["content"], "id": item["id"]}, selection_settings(item)))
+    for key, settings in linked.items():
+        entry = library.get(key)
+        if entry and not entry.get("deleted"):
+            resolved.append(apply_selection(entry["content"], settings))
+
+    # Resolve legacy positional marks against the stored snapshot, never a freshly edited library set.
+    history_for_display = stabilize_history(history, include_global_question_sets(categories, global_parent_set))
     question_priority = await get_member_question_priority(get_discussion_member_ids(group))
     return {
-        "categories": include_global_question_sets(categories, global_parent_set),
+        "categories": resolved,
         "history": history,
+        "stable_history": history_for_display,
         "question_priority": question_priority,
     }
 
@@ -896,11 +1019,21 @@ async def update_group_member_role(
 @api_router.get("/groups/{group_id}/question-config", response_model=GroupQuestionConfig)
 async def get_group_question_config(
     group_id: str,
-    current_user: UserInDB = Depends(get_current_user)
+    current_user: UserInDB = Depends(get_current_user),
+    include_library: bool = False,
 ):
     """Get per-group categories, question toggles, and discussion history."""
     group = await get_group_for_member(group_id, current_user)
-    return GroupQuestionConfig(**await get_group_question_config_data(group))
+    config = await get_group_question_config_data(group)
+    if include_library and group["member_roles"].get(current_user.id) == GroupRole.HOST.value:
+        presets = await get_question_presets()
+        owned = await owned_question_library(current_user.id, presets)
+        present = {item["id"] for item in config["categories"]}
+        for key, item in owned.items():
+            inherited = item.get("preset") in present and group["creator_id"] == current_user.id
+            if key not in present and not inherited and not item.get("deleted"):
+                config["categories"].append(apply_selection(item["content"], {"enabled": False}))
+    return GroupQuestionConfig(**config)
 
 
 @api_router.put("/question-sets/parents", response_model=dict)
@@ -910,14 +1043,151 @@ async def update_global_parent_question_set(
 ):
     if current_user.email.lower() not in MAIN_ADMIN_EMAILS:
         raise HTTPException(status_code=403, detail="Только главный администратор может менять общий набор")
+    raise HTTPException(status_code=410, detail="Обновите приложение, чтобы изменить набор в своей библиотеке.")
 
-    question_set = normalize_global_parent_set(payload.question_set)
-    await global_question_sets_collection.update_one(
-        {"id": question_set["id"]},
-        {"$set": question_set},
-        upsert=True,
+
+async def get_owned_library_set(key: str, user_id: str) -> dict:
+    if not LIBRARY_ID.fullmatch(key):
+        raise HTTPException(status_code=404, detail="Набор не найден.")
+    item = await question_library_collection.find_one({"_id": key, "owner_id": user_id})
+    if item is None and key in {preset_library_id(user_id, preset) for preset in PRESET_IDS}:
+        source = next(preset for preset in (await get_question_presets()).values()
+                      if preset_library_id(user_id, preset["id"]) == key)
+        item = make_library_preset(user_id, source)
+    if not item or item.get("deleted"):
+        raise HTTPException(status_code=404, detail="Набор не найден.")
+    return item
+
+
+async def persist_virtual_question_set(item: dict):
+    if item.get("preset"):
+        await question_library_collection.update_one(
+            {"_id": item["_id"], "owner_id": item["owner_id"]}, {"$setOnInsert": item}, upsert=True,
+        )
+
+
+@api_router.get("/question-library")
+async def list_question_library(current_user: UserInDB = Depends(get_current_user)):
+    return await list_question_library_data(current_user.id)
+
+
+@api_router.post("/question-library")
+async def create_library_question_set(
+    payload: GlobalQuestionSetUpdate, current_user: UserInDB = Depends(get_current_user),
+):
+    key = payload.question_set.get("id", "")
+    if not isinstance(key, str) or not LIBRARY_ID.fullmatch(key) or uuid.UUID(key[8:]).version != 4:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор набора.")
+    content = validate_catalog_content(payload.question_set, key)
+    item = {"_id": key, "owner_id": current_user.id, "content": content}
+    try:
+        await question_library_collection.insert_one(item)
+    except DuplicateKeyError:
+        previous = await get_owned_library_set(key, current_user.id)
+        if previous["content"] != content:
+            raise HTTPException(status_code=409, detail="Набор уже существует. Обновите список.")
+    return {"question_set": apply_selection(content, {})}
+
+
+@api_router.put("/question-library/{key}")
+async def update_library_question_set(
+    key: str, payload: GlobalQuestionSetUpdate, current_user: UserInDB = Depends(get_current_user),
+):
+    old = await get_owned_library_set(key, current_user.id)
+    content = validate_catalog_content(payload.question_set, key)
+    await persist_virtual_question_set(old)
+    saved = await question_library_collection.update_one(
+        {"_id": key, "owner_id": current_user.id, "deleted": {"$ne": True}}, {"$set": {"content": content}},
     )
-    return {"question_set": question_set}
+    if not saved.matched_count:
+        raise HTTPException(status_code=404, detail="Набор не найден.")
+    return {"question_set": apply_selection(content, {})}
+
+
+@api_router.delete("/question-library/{key}")
+async def delete_library_question_set(key: str, current_user: UserInDB = Depends(get_current_user)):
+    old = await get_owned_library_set(key, current_user.id)
+    await persist_virtual_question_set(old)
+    await question_library_collection.update_one(
+        {"_id": key, "owner_id": current_user.id}, {"$set": {"deleted": True}, "$unset": {"content": ""}},
+    )
+    return {"status": "deleted"}
+
+
+@api_router.post("/question-library/{key}/conversations")
+async def attach_library_question_set(
+    key: str, payload: QuestionLibraryConversations, current_user: UserInDB = Depends(get_current_user),
+):
+    item = await get_owned_library_set(key, current_user.id)
+    requested = list(dict.fromkeys(payload.group_ids))
+    groups = []
+    for group_id in requested:
+        group = await get_group_for_member(group_id, current_user)
+        if group["member_roles"].get(current_user.id) != GroupRole.HOST.value:
+            raise HTTPException(status_code=403, detail="Подключать наборы может только администратор разговора.")
+        groups.append(group)
+    await persist_virtual_question_set(item)
+    added = 0
+    rejected = 0
+    for group in groups:
+        field = f"question_library_settings.{key}"
+        scope = {"id": group["id"], f"member_roles.{current_user.id}": GroupRole.HOST.value}
+        result = await groups_collection.update_one(
+            {**scope, field: {"$exists": False}},
+            {"$set": {field: {"enabled": True}}},
+        )
+        added += result.modified_count
+        if not result.modified_count and not await groups_collection.find_one({**scope, field: {"$exists": True}}, {"id": 1}):
+            rejected += 1
+    if rejected:
+        raise HTTPException(status_code=409, detail=f"Подключено: {added}. Для {rejected} разговоров изменились права. Обновите список.")
+    return {"added": added}
+
+
+async def mutate_legacy_question_set(key: str, user_id: str, content: Optional[dict]) -> dict:
+    presets = await get_question_presets()
+    groups = await library_admin_groups(user_id)
+    matched = [(group, item) for group in groups for item in scoped_legacy_sets(group, presets)
+               if legacy_identity(item) == key]
+    if not matched:
+        raise HTTPException(status_code=404, detail="Версия набора уже изменилась. Обновите список.")
+    updated = validate_catalog_content(content, matched[0][1]["id"]) if content is not None else None
+    changed = 0
+    for group, old in matched:
+        await ensure_group_roles(group)
+        raw = group["question_categories"]
+        replacement = [apply_selection(updated, selection_settings(old))] if updated else []
+        if old in raw:
+            next_categories = [value for item in raw for value in (replacement if item == old else [item])]
+        else:
+            # Very old conversations store categories directly, without a containing set.
+            next_categories = replacement + [
+                item for item in raw if "questions" not in item or "subcategories" in item
+            ]
+        before = normalize_question_history(group.get("question_history"))
+        after = stabilize_history(before, include_global_question_sets(raw, presets[PRESET_IDS[1]]))
+        result = await groups_collection.update_one(
+            {"id": group["id"], f"member_roles.{user_id}": GroupRole.HOST.value,
+             "question_categories": raw, "question_history": group.get("question_history")},
+            {"$set": {"question_categories": next_categories, "question_history": after}},
+        )
+        changed += result.matched_count
+    if changed != len(matched):
+        raise HTTPException(status_code=409, detail=f"Обновлено разговоров: {changed} из {len(matched)}. Остальные настройки изменились параллельно. Обновите список.")
+    return {"status": "saved", "conversations": changed}
+
+
+@api_router.put("/question-library/legacy/{key}")
+async def update_legacy_question_set(
+    key: str, payload: GlobalQuestionSetUpdate, current_user: UserInDB = Depends(get_current_user),
+):
+    return await mutate_legacy_question_set(key, current_user.id, payload.question_set)
+
+
+@api_router.delete("/question-library/legacy/{key}")
+async def delete_legacy_question_set(key: str, current_user: UserInDB = Depends(get_current_user)):
+    return await mutate_legacy_question_set(key, current_user.id, None)
+
 
 @api_router.put("/groups/{group_id}/question-categories", response_model=GroupQuestionConfig)
 async def update_group_question_categories(
@@ -930,11 +1200,53 @@ async def update_group_question_categories(
     if group["member_roles"].get(current_user.id) != GroupRole.HOST.value:
         raise HTTPException(status_code=403, detail="Only hosts can manage question settings")
     
-    await groups_collection.update_one(
-        {"id": group_id},
-        {"$set": {"question_categories": payload.categories}}
-    )
-    group["question_categories"] = payload.categories
+    linked = group.get("question_library_settings") or {}
+    requested = {item["id"]: item for item in payload.categories
+                 if LIBRARY_ID.fullmatch(str(item.get("id", "")))}
+    new_ids = {key for key, item in requested.items() if key not in linked and item.get("enabled") is True}
+    owned_ids = set()
+    if new_ids:
+        owned = await owned_question_library(current_user.id, await get_question_presets())
+        for key in new_ids & owned.keys():
+            if not owned[key].get("deleted"):
+                await persist_virtual_question_set(owned[key])
+                owned_ids.add(key)
+
+    raw = group.get("question_categories") or []
+    snapshot = {item.get("id"): item for item in raw if item.get("id") in PRESET_IDS}
+    creator_keys = {key: preset_library_id(group["creator_id"], key) for key in PRESET_IDS}
+    overrides = {
+        item["_id"]: item for item in (
+            await question_library_collection.find({"_id": {"$in": list(creator_keys.values())}}).to_list(None)
+        )
+    }
+    saved_base = snapshot.get(PRESET_IDS[0])
+    base_is_inherited = False
+    if creator_keys[PRESET_IDS[0]] in overrides and saved_base:
+        source_base = build_default_question_categories(await questions_collection.find({}).to_list(1000))[0]
+        base_is_inherited = legacy_identity(saved_base) == legacy_identity(source_base)
+    plain = []
+    updates = {}
+    for item in payload.categories:
+        key = item.get("id")
+        if key in requested:
+            if key in linked or key in owned_ids:
+                updates[f"question_library_settings.{key}"] = selection_settings(item)
+            continue
+        override = overrides.get(creator_keys.get(key))
+        if override and (key == PRESET_IDS[1] or (key == PRESET_IDS[0] and base_is_inherited)):
+            if not override.get("deleted"):
+                updates[f"question_library_settings.{override['_id']}"] = selection_settings(item)
+            continue
+        plain.append(item)
+    # Keep the source for old history IDs even when a personal preset is edited or hidden.
+    plain_ids = {item.get("id") for item in plain}
+    for key, item in snapshot.items():
+        if key not in plain_ids and creator_keys[key] in overrides:
+            plain.append(item)
+    updates["question_categories"] = plain
+    await groups_collection.update_one({"id": group_id}, {"$set": updates})
+    group = await get_group_for_member(group_id, current_user)
     return GroupQuestionConfig(**await get_group_question_config_data(group))
 
 @api_router.put("/groups/{group_id}/question-history", response_model=GroupQuestionConfig)
@@ -967,33 +1279,19 @@ async def get_next_question(
         raise HTTPException(status_code=403, detail="Not a member of this group")
     group = await ensure_group_roles(group)
     
-    # Keep this compatibility endpoint aligned with the client-side/offline
-    # selector: fewer completions first, then fewer skips, random within a tie.
     user_progress = await user_questions_collection.find(
         {"user_id": current_user.id}
     ).to_list(1000)
 
-    # Get all questions
-    all_questions = await questions_collection.find({}).to_list(1000)
-    question_priority = await get_member_question_priority(get_discussion_member_ids(group))
-    if all_questions:
-        best_priority = min(
-            priority_key(question_priority.get(question["id"], {}))
-            for question in all_questions
-        )
-        best_questions = [
-            question for question in all_questions
-            if priority_key(question_priority.get(question["id"], {})) == best_priority
-        ]
-        next_question = random.choice(best_questions)
-    else:
-        next_question = None
-    
-    if not next_question:
+    config = await get_group_question_config_data(group)
+    available = pool_questions(config["categories"], config["stable_history"], config["question_priority"])
+    if not available:
         raise HTTPException(status_code=404, detail="No questions available")
+    best_priority = min(item["priority"] for item in available)
+    next_question = random.choice([item["question"] for item in available if item["priority"] == best_priority])
     
     # Get stats
-    total_questions = len(all_questions)
+    total_questions = len(available)
     answered_count = sum(1 for p in user_progress if p["status"] == QuestionStatus.COMPLETED)
     skipped_count = sum(1 for p in user_progress if p["status"] == QuestionStatus.SKIPPED)
     
