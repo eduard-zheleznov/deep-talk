@@ -423,10 +423,14 @@ class ApiClient {
     return this.request(`/api/question-library/${prefix}${encodeURIComponent(key)}`, { method: 'DELETE' });
   }
 
-  async attachLibraryQuestionSet(key, groupIds) {
-    return this.request(`/api/question-library/${encodeURIComponent(key)}/conversations`, {
-      method: 'POST', body: JSON.stringify({ group_ids: groupIds }),
-    });
+  async attachLibraryQuestionSet(key, groupIds, disconnectIds) {
+    try {
+      return await this.request(`/api/question-library/${encodeURIComponent(key)}/conversations`, {
+        method: 'POST', body: JSON.stringify({ group_ids: groupIds, disconnect_group_ids: disconnectIds }),
+      });
+    } finally {
+      await Promise.allSettled([...groupIds, ...disconnectIds].map((id) => this.getGroupQuestionConfig(id)));
+    }
   }
 
   async updateGroupQuestionHistory(groupId, history) {

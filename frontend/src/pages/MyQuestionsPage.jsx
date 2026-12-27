@@ -66,10 +66,13 @@ export const MyQuestionsPage = () => {
     toast.success('Набор удалён');
   };
 
-  const attachSet = async (key, groups) => {
-    await api.attachLibraryQuestionSet(key, groups);
-    await refresh();
-    toast.success('Набор подключён');
+  const attachSet = async (key, added, removed) => {
+    try {
+      await api.attachLibraryQuestionSet(key, added, removed);
+    } finally {
+      await refresh();
+    }
+    toast.success('Связи сохранены');
   };
 
   return (

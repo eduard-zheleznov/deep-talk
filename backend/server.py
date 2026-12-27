@@ -392,6 +392,19 @@ def inherits_preset(group: dict, source: dict, owner_id: str) -> bool:
     return any(is_base_preset(item, source) for item in legacy_sets(raw))
 
 
+def library_selection(group: dict, item: dict, presets: dict, owner_id: str) -> Optional[dict]:
+    linked = (group.get("question_library_settings") or {}).get(item["_id"])
+    if linked is not None:
+        return linked
+    source = presets.get(item.get("preset"))
+    if not source or not inherits_preset(group, source, owner_id):
+        return None
+    raw = next((value for value in legacy_sets(group.get("question_categories") or [])
+                if value.get("id") == source["id"] or
+                (source["id"] == PRESET_IDS[0] and is_base_preset(value, source))), source)
+    return selection_settings(raw)
+
+
 async def list_question_library_data(user_id: str) -> dict:
     presets = await get_question_presets()
     owned = await owned_question_library(user_id, presets)
@@ -400,18 +413,11 @@ async def list_question_library_data(user_id: str) -> dict:
     for key, item in owned.items():
         if item.get("deleted") or not item["content"]["subcategories"]:
             continue
-        source = presets.get(item.get("preset"))
         connected = []
         for group in groups:
-            linked = (group.get("question_library_settings") or {}).get(key)
-            if linked is not None:
+            selection = library_selection(group, item, presets, user_id)
+            if selection is not None and selection.get("enabled", True):
                 connected.append(group["id"])
-            elif source and inherits_preset(group, source, user_id):
-                raw = next((value for value in legacy_sets(group.get("question_categories") or [])
-                            if value.get("id") == source["id"] or
-                            (source["id"] == PRESET_IDS[0] and is_base_preset(value, source))), {})
-                if raw.get("enabled", source.get("enabled", False)):
-                    connected.append(group["id"])
         result.append({"key": key, "kind": "personal", "question_set": apply_selection(item["content"], {}),
                        "group_ids": connected})
 
@@ -422,7 +428,8 @@ async def list_question_library_data(user_id: str) -> dict:
             row = legacy.setdefault(key, {"key": key, "kind": "legacy",
                                          "question_set": apply_selection(catalog_content(item), {}),
                                          "group_ids": []})
-            row["group_ids"].append(group["id"])
+            if item.get("enabled", True):
+                row["group_ids"].append(group["id"])
     return {"sets": unique_library_rows(result + list(legacy.values())),
             "conversations": [library_group_summary(group, user_id) for group in groups]}
 
@@ -1175,34 +1182,75 @@ async def delete_library_question_set(key: str, current_user: UserInDB = Depends
     return {"status": "deleted"}
 
 
+def connection_updates(group: dict, item: dict, copies: list, presets: dict, owner_id: str, enabled: bool) -> dict:
+    updates = {}
+    linked = group.get("question_library_settings") or {}
+    if enabled:
+        # Reuse a previous connection before attaching a new copy of the same set.
+        existing = next((source for source in copies if source["_id"] in linked), None)
+        copies = [existing or item]
+    for source in copies:
+        key = source["_id"]
+        selection = library_selection(group, source, presets, owner_id)
+        if not enabled and (selection is None or not selection.get("enabled", True)):
+            continue
+        field = f"question_library_settings.{key}"
+        if key in linked:
+            updates[f"{field}.enabled"] = enabled
+        else:
+            # An explicit override prevents the original preset from reappearing on reload.
+            updates[field] = {**(selection or {}), "enabled": enabled}
+    if not enabled:
+        identity = visible_identity(item["content"])
+        for index, raw in enumerate(group.get("question_categories") or []):
+            if raw.get("subcategories") and raw.get("enabled", True) and visible_identity(raw) == identity:
+                if raw.get("id") != PRESET_IDS[1] and not is_base_preset(raw, presets[PRESET_IDS[0]]):
+                    updates[f"question_categories.{index}.enabled"] = False
+    return updates
+
+
 @api_router.post("/question-library/{key}/conversations")
 async def attach_library_question_set(
     key: str, payload: QuestionLibraryConversations, current_user: UserInDB = Depends(get_current_user),
 ):
     item = await get_owned_library_set(key, current_user.id)
-    requested = list(dict.fromkeys(payload.group_ids))
+    requested = set(payload.group_ids)
+    disconnected = set(payload.disconnect_group_ids)
+    if requested & disconnected:
+        raise HTTPException(status_code=422, detail="Разговор нельзя одновременно подключить и отключить.")
     groups = []
-    for group_id in requested:
+    for group_id in sorted(requested | disconnected):
         group = await get_group_for_member(group_id, current_user)
         if group["member_roles"].get(current_user.id) != GroupRole.HOST.value:
-            raise HTTPException(status_code=403, detail="Подключать наборы может только администратор разговора.")
+            raise HTTPException(status_code=403, detail="Менять связи может только администратор разговора.")
         groups.append(group)
-    await persist_virtual_question_set(item)
-    added = 0
+    presets = await get_question_presets()
+    owned = await owned_question_library(current_user.id, presets)
+    copies = [source for source in owned.values() if not source.get("deleted")
+              and visible_identity(source["content"]) == visible_identity(item["content"])]
+    for source in copies:
+        await persist_virtual_question_set(source)
+    added = removed = 0
     rejected = 0
     for group in groups:
-        field = f"question_library_settings.{key}"
-        scope = {"id": group["id"], f"member_roles.{current_user.id}": GroupRole.HOST.value}
-        result = await groups_collection.update_one(
-            {**scope, field: {"$exists": False}},
-            {"$set": {field: {"enabled": True}}},
-        )
-        added += result.modified_count
-        if not result.modified_count and not await groups_collection.find_one({**scope, field: {"$exists": True}}, {"id": 1}):
+        enable = group["id"] in requested
+        updates = connection_updates(group, item, copies, presets, current_user.id, enable)
+        if not updates:
+            continue
+        scope = {"id": group["id"], "member_ids": current_user.id,
+                 f"member_roles.{current_user.id}": GroupRole.HOST.value}
+        if any(field.startswith("question_categories.") for field in updates):
+            scope["question_categories"] = group.get("question_categories")
+        result = await groups_collection.update_one(scope, {"$set": updates})
+        if not result.matched_count:
             rejected += 1
+        elif enable:
+            added += result.modified_count
+        else:
+            removed += result.modified_count
     if rejected:
-        raise HTTPException(status_code=409, detail=f"Подключено: {added}. Для {rejected} разговоров изменились права. Обновите список.")
-    return {"added": added}
+        raise HTTPException(status_code=409, detail=f"Обновлено разговоров: {added + removed}. Для {rejected} изменились права или настройки. Проверьте список.")
+    return {"added": added, "removed": removed}
 
 
 async def mutate_legacy_question_set(key: str, user_id: str, content: Optional[dict]) -> dict:

@@ -55,7 +55,7 @@ export const ManageCategories = ({
   ), [entries]);
 
   const startAttachment = (key, created = false) => {
-    setAttachedTo([]);
+    setAttachedTo(records.get(key)?.group_ids || []);
     setAttachError('');
     setAttachment({ key, step: created ? 'created' : 'groups' });
   };
@@ -63,10 +63,10 @@ export const ManageCategories = ({
     setSaving(true);
     setAttachError('');
     try {
-      await onAttachSet(attachment.key, attachedTo);
+      await onAttachSet(attachment.key, added, removed);
       setAttachment(null);
     } catch (error) {
-      setAttachError(error.message || 'Не удалось подключить набор.');
+      setAttachError(error.message || 'Не удалось сохранить связи.');
     } finally {
       setSaving(false);
     }
@@ -166,6 +166,9 @@ export const ManageCategories = ({
     'question-edit': 'Изменить вопрос',
   }[itemEditor?.type] || 'Изменить');
   const attachmentRecord = records.get(attachment?.key);
+  const original = attachmentRecord?.group_ids || [];
+  const added = attachedTo.filter((id) => !original.includes(id));
+  const removed = original.filter((id) => !attachedTo.includes(id));
 
   return (
     <>
@@ -231,7 +234,7 @@ export const ManageCategories = ({
                             <IconAction label={`Переименовать набор «${questionSet.name}»`} icon={Pencil} onClick={() => openItemEditor('set', questionSet.id)} />
                             <IconAction label={`Добавить категорию в набор «${questionSet.name}»`} icon={Plus} onClick={() => openItemEditor('category-add', questionSet.id)} />
                             {record.kind === 'personal' && groups.length > 0 && (
-                              <IconAction label={`Добавить набор «${questionSet.name}» в разговоры`} icon={Link2} onClick={() => startAttachment(questionSet.id)} />
+                              <IconAction label={`Изменить связи набора «${questionSet.name}» с разговорами`} icon={Link2} onClick={() => startAttachment(questionSet.id)} />
                             )}
                             <IconAction
                               label={`Удалить набор «${questionSet.name}»`}
@@ -323,7 +326,7 @@ export const ManageCategories = ({
       <Dialog open={Boolean(attachment)} onOpenChange={(value) => { if (!value && !saving) setAttachment(null); }}>
         <DialogContent className="flex max-h-[88dvh] max-w-lg flex-col">
           <DialogHeader>
-            <DialogTitle>{attachment?.step === 'created' ? 'Набор создан' : 'Добавить в разговоры'}</DialogTitle>
+            <DialogTitle>{attachment?.step === 'created' ? 'Набор создан' : 'Связи с разговорами'}</DialogTitle>
             <DialogDescription className="break-words">{attachmentRecord?.question_set.name}</DialogDescription>
           </DialogHeader>
           {attachment?.step === 'created' ? (
@@ -335,13 +338,15 @@ export const ManageCategories = ({
             <>
               <div className="min-h-0 space-y-1 overflow-y-auto">
                 {groups.map((group) => {
-                  const connected = attachmentRecord?.group_ids.includes(group.id);
+                  const connected = attachedTo.includes(group.id);
                   return (
                     <label key={group.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted">
-                      <Checkbox checked={Boolean(connected) || attachedTo.includes(group.id)} disabled={Boolean(connected) || saving}
+                      <Checkbox checked={connected} disabled={saving}
                         onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
                       <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
-                      {connected && <span className="shrink-0 text-xs text-muted-foreground">Подключён</span>}
+                      {connected !== original.includes(group.id) && (
+                        <span className="shrink-0 text-xs text-muted-foreground">{connected ? 'Подключить' : 'Отключить'}</span>
+                      )}
                     </label>
                   );
                 })}
@@ -349,7 +354,7 @@ export const ManageCategories = ({
               {attachError && <p role="alert" className="text-sm text-destructive">{attachError}</p>}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" onClick={() => setAttachment(null)} disabled={saving}>Отмена</Button>
-                <Button onClick={attach} disabled={saving || !attachedTo.length}>{saving ? 'Подключаем…' : 'Подключить'}</Button>
+                <Button onClick={attach} disabled={saving || !(added.length || removed.length)}>{saving ? 'Сохраняем…' : 'Сохранить'}</Button>
               </div>
             </>
           )}

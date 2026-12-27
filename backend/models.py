@@ -114,6 +114,7 @@ class GlobalQuestionSetUpdate(BaseModel):
 
 class QuestionLibraryConversations(BaseModel):
     group_ids: List[str] = Field(default_factory=list, max_length=100)
+    disconnect_group_ids: List[str] = Field(default_factory=list, max_length=100)
 
 class PersonCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
