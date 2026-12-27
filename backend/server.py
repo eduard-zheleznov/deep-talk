@@ -66,6 +66,7 @@ DEFAULT_PERSON_TEMPLATE = [
     {"id": "money-freedom", "label": "Деньги и свобода"},
     {"id": "brightness", "label": "Яркость"},
     {"id": "self-development", "label": "Саморазвитие"},
+    {"id": "other", "label": "Другое"},
     {"id": "summary", "label": "Итоговое резюме"},
 ]
 
@@ -634,8 +635,30 @@ async def update_profile(
 
 # ==================== PRIVATE PEOPLE NOTES ====================
 
+def card_template(sections: list[dict]) -> list[dict]:
+    # Old templates may lack "other" or already have a custom section with that label.
+    template = list(sections)
+    for default in DEFAULT_PERSON_TEMPLATE[-2:]:
+        if not any(item["id"] == default["id"] or item["label"].strip().casefold() == default["label"].casefold()
+                   for item in template):
+            template.append(default.copy())
+    def order(item):
+        if item["id"] == "summary" or item["label"].strip().casefold() == "итоговое резюме":
+            return 2
+        return 1 if item["id"] == "other" or item["label"].strip().casefold() == "другое" else 0
+    return sorted(template, key=order)
+
+
 def public_person(person: dict) -> dict:
     person = {key: value for key, value in person.items() if key not in {"_id", "owner_id"}}
+    person["template_sections"] = card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE))
+    sections = [(entry, section) for entry in person.get("entries", []) for section in entry.get("sections", [])]
+    person["points_count"] = sum(bool(point["text"].strip()) for _, section in sections for point in section.get("points", []))
+    person["last_note_at"] = max(
+        (section.get("updated_at") or entry["created_at"] for entry, section in sections
+         if section.get("updated_at") or any(point["text"].strip() for point in section.get("points", []))),
+        default=None,
+    )
     person["entries_count"] = len(person.get("entries", []))
     person["last_entry_at"] = max(
         (entry.get("created_at", "") for entry in person.get("entries", [])),
@@ -667,6 +690,12 @@ def normalize_template(sections) -> list[dict]:
         raise HTTPException(status_code=422, detail="В шаблоне должен остаться хотя бы один раздел")
     return normalized
 
+def note_timestamp(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
 def normalize_entry_sections(sections) -> list[dict]:
     normalized = []
     for section in sections:
@@ -675,8 +704,14 @@ def normalize_entry_sections(sections) -> list[dict]:
         for point in item.get("points", []):
             point_data = point.model_dump() if hasattr(point, "model_dump") else point
             text = point_data.get("text", "").strip()
-            points.append({"id": point_data["id"], "text": text})
-        normalized.append({"id": item["id"], "label": item["label"].strip(), "points": points})
+            normalized_point = {"id": point_data["id"], "text": text}
+            if point_data.get("created_at"):
+                normalized_point["created_at"] = note_timestamp(point_data["created_at"])
+            points.append(normalized_point)
+        normalized_section = {"id": item["id"], "label": item["label"].strip(), "points": points}
+        if item.get("updated_at"):
+            normalized_section["updated_at"] = note_timestamp(item["updated_at"])
+        normalized.append(normalized_section)
     return normalized
 
 async def owned_person_or_404(person_id: str, user_id: str) -> dict:
@@ -733,7 +768,9 @@ async def update_person(
     if "discussion_topics" in updates:
         updates["discussion_topics"] = normalize_topics(updates["discussion_topics"])
     if "template_sections" in updates:
-        updates["template_sections"] = normalize_template(updates["template_sections"])
+        updates["template_sections"] = card_template(normalize_template(updates["template_sections"]))
+        if len(updates["template_sections"]) > 30:
+            raise HTTPException(status_code=422, detail="В карточке может быть не больше 30 сфер")
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     await people_collection.update_one(
         {"id": person_id, "owner_id": current_user.id}, {"$set": updates}
@@ -759,7 +796,7 @@ async def create_person_entry(
         existing = next((entry for entry in person.get("entries", []) if entry.get("id") == requested_id), None)
         if existing:
             return existing
-    if len(person.get("entries", [])) >= 500:
+    if len(person.get("entries", [])) >= 500 and requested_id != "card":
         raise HTTPException(status_code=409, detail="Достигнут лимит записей для этого человека")
     created_at = entry_data.created_at if entry_data else None
     if created_at and created_at.tzinfo is None:
@@ -770,7 +807,7 @@ async def create_person_entry(
         "created_at": now,
         "sections": [
             {"id": item["id"], "label": item["label"], "points": []}
-            for item in person.get("template_sections", DEFAULT_PERSON_TEMPLATE)
+            for item in card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE))
         ],
     }
     result = await people_collection.update_one(
@@ -800,16 +837,24 @@ async def update_person_entry(
     if not any(entry.get("id") == entry_id for entry in person.get("entries", [])):
         raise HTTPException(status_code=404, detail="Запись не найдена")
     now = datetime.now(timezone.utc).isoformat()
-    await people_collection.update_one(
-        {"id": person_id, "owner_id": current_user.id},
+    # Match the revision in the document filter too: updating the person's timestamp alone
+    # would otherwise count as a successful write even if no entry matched the array filter.
+    match = {"id": entry_id}
+    if "expected_updated_at" in entry_data.model_fields_set:
+        match["updated_at"] = entry_data.expected_updated_at
+    result = await people_collection.update_one(
+        {"id": person_id, "owner_id": current_user.id, "entries": {"$elemMatch": match}},
         {
             "$set": {
                 "entries.$[entry].sections": normalize_entry_sections(entry_data.sections),
+                "entries.$[entry].updated_at": now,
                 "updated_at": now,
             }
         },
         array_filters=[{"entry.id": entry_id}],
     )
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="Карточка изменена на другом устройстве. Черновик сохранён.")
     return {"status": "saved", "updated_at": now}
 
 @api_router.delete("/people/{person_id}/entries/{entry_id}")

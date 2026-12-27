@@ -10,9 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from 'sonner';
 
 const formatDate = (value) => {
-  if (!value) return 'Пока нет записей';
+  if (!value) return 'Пока нет тезисов';
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Пока нет записей';
+  if (Number.isNaN(date.getTime())) return 'Пока нет тезисов';
   return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium' }).format(date);
 };
 
@@ -20,6 +20,7 @@ const PeoplePage = () => {
   const navigate = useNavigate();
   const [people, setPeople] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,7 +29,7 @@ const PeoplePage = () => {
     let active = true;
     api.getPeople()
       .then((items) => { if (active) setPeople(items); })
-      .catch((error) => toast.error(error.message || 'Не удалось загрузить список людей'))
+      .catch((error) => { if (active) setLoadError(error.message || 'Не удалось загрузить список людей'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -67,6 +68,8 @@ const PeoplePage = () => {
         <section className="mt-5" aria-label="Список людей" aria-live="polite">
           {loading ? (
             <div className="py-16 text-center text-sm text-muted-foreground">Загрузка…</div>
+          ) : loadError ? (
+            <p className="py-16 text-center text-sm text-muted-foreground" role="alert">{loadError}</p>
           ) : people.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-border bg-card/70 px-5 py-12 text-center">
               <UsersRound className="mx-auto h-9 w-9 text-primary/70" />
@@ -90,8 +93,8 @@ const PeoplePage = () => {
                     <span className="block truncate font-semibold">{person.name}</span>
                     <span className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
                       <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                      <span>{formatDate(person.last_entry_at)}</span>
-                      {person.entries_count > 0 && <span className="ml-1">· {person.entries_count} {person.entries_count === 1 ? 'запись' : 'записей'}</span>}
+                      <span>{formatDate(person.last_note_at)}</span>
+                      {person.points_count > 0 && <span className="ml-1">· {person.points_count} {{ one: 'тезис', few: 'тезиса', many: 'тезисов' }[new Intl.PluralRules('ru').select(person.points_count)]}</span>}
                     </span>
                   </span>
                   <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />

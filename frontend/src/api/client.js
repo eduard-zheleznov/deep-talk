@@ -312,10 +312,10 @@ class ApiClient {
     });
   }
 
-  async updatePersonEntry(personId, entryId, sections) {
+  async updatePersonEntry(personId, entryId, sections, expectedUpdatedAt) {
     return this.request(`/api/people/${encodeURIComponent(personId)}/entries/${encodeURIComponent(entryId)}`, {
       method: 'PUT',
-      body: JSON.stringify({ sections }),
+      body: JSON.stringify({ sections, expected_updated_at: expectedUpdatedAt }),
     });
   }
 

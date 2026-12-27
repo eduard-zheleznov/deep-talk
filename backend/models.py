@@ -130,11 +130,13 @@ class PersonSettingsUpdate(BaseModel):
 class PersonNotePoint(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     text: str = Field(default="", max_length=3000)
+    created_at: Optional[datetime] = None
 
 class PersonNoteSection(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=80)
-    points: List[PersonNotePoint] = Field(default_factory=list, max_length=100)
+    updated_at: Optional[datetime] = None
+    points: List[PersonNotePoint] = Field(default_factory=list, max_length=5000)
 
 class PersonEntryCreate(BaseModel):
     id: Optional[str] = Field(default=None, min_length=1, max_length=64)
@@ -142,6 +144,7 @@ class PersonEntryCreate(BaseModel):
 
 class PersonEntryUpdate(BaseModel):
     sections: List[PersonNoteSection] = Field(default_factory=list, max_length=30)
+    expected_updated_at: Optional[str] = None
 
 class GroupQuestionHistoryUpdate(BaseModel):
     history: Dict[str, List[str]] = Field(

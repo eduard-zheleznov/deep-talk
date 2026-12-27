@@ -22,6 +22,7 @@ def test_default_people_template_matches_the_intended_reflection_sections():
         "Деньги и свобода",
         "Яркость",
         "Саморазвитие",
+        "Другое",
         "Итоговое резюме",
     ]
 
@@ -39,6 +40,45 @@ def test_person_response_never_exposes_database_or_owner_identifiers():
     assert "owner_id" not in result
     assert result["entries_count"] == 1
     assert result["last_entry_at"] == "2026-01-02T10:00:00+00:00"
+
+
+def test_old_template_keeps_custom_sections_and_places_other_before_summary():
+    old = [item for item in server.DEFAULT_PERSON_TEMPLATE if item["id"] != "other"]
+    old.append({"id": "custom", "label": "Поездки"})
+    result = server.public_person({"template_sections": old, "entries": []})
+    assert [item["id"] for item in result["template_sections"]][-3:] == ["custom", "other", "summary"]
+    assert len(old) == 8
+    assert server.card_template(result["template_sections"]) == result["template_sections"]
+
+
+def test_point_creation_and_section_edit_dates_survive_a_round_trip():
+    data = server.PersonEntryUpdate.model_validate({"sections": [{
+        "id": "brightness", "label": "Яркость", "updated_at": "2026-12-27T10:00:00Z",
+        "points": [{"id": "p1", "text": "  Прогулка  ", "created_at": "2026-12-26T10:00:00Z"}],
+    }]})
+    sections = server.normalize_entry_sections(data.sections)
+    result = server.public_person({"entries": [{"id": "card", "created_at": "2026-12-26T09:00:00+00:00", "sections": sections}]})
+    assert result["points_count"] == 1
+    assert result["last_note_at"] == "2026-12-27T10:00:00+00:00"
+    assert sections[0]["points"][0]["created_at"] == "2026-12-26T10:00:00+00:00"
+    assert sections[0]["points"][0]["text"] == "Прогулка"
+
+
+def test_stale_card_update_cannot_overwrite_a_newer_revision(monkeypatch):
+    import asyncio
+
+    class Collection:
+        async def find_one(self, query):
+            return {"entries": [{"id": "card", "updated_at": "new"}]}
+
+        async def update_one(self, query, update, array_filters):
+            assert query == {"id": "person", "owner_id": "user", "entries": {"$elemMatch": {"id": "card", "updated_at": None}}}
+            return SimpleNamespace(modified_count=0)
+
+    monkeypatch.setattr(server, "people_collection", Collection())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.update_person_entry("person", "card", server.PersonEntryUpdate(expected_updated_at=None), SimpleNamespace(id="user")))
+    assert error.value.status_code == 409
 
 
 def test_topics_are_trimmed_deduplicated_and_blank_items_removed():

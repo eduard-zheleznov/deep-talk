@@ -11,6 +11,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../components/ui/alert-dialog';
 import { toast } from 'sonner';
+import { CARD_ID, cardTemplate, changeSection, isSummary, personCard } from '../utils/personCard';
 
 const makeId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const draftKey = (userId, personId, entryId) => `pro_people_note_draft_v1:${userId}:${personId}:${entryId}`;
@@ -39,10 +40,12 @@ const writePendingEntries = (userId, personId, entries) => {
     return true;
   } catch { return false; }
 };
-const formatDate = (value) => {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Дата не указана';
-  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'full', timeStyle: 'short' }).format(date);
+const shortDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' });
+const NoteDate = ({ value, label }) => {
+  if (!value || Number.isNaN(Date.parse(value))) return null;
+  const title = `${label}: ${fullDate.format(new Date(value))}`;
+  return <time dateTime={value} title={title} aria-label={title} className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{shortDate.format(new Date(value))}</time>;
 };
 
 const PersonDetailPage = () => {
@@ -63,12 +66,13 @@ const PersonDetailPage = () => {
   const [renameDraft, setRenameDraft] = useState('');
   const [renameSaving, setRenameSaving] = useState(false);
   const [deletePersonOpen, setDeletePersonOpen] = useState(false);
-  const [deleteEntryId, setDeleteEntryId] = useState(null);
   const [savingEntryIds, setSavingEntryIds] = useState(() => new Set());
   const [failedEntryIds, setFailedEntryIds] = useState(() => new Set());
   const [pendingEntryIds, setPendingEntryIds] = useState(() => new Set());
   const [storageFailedEntryIds, setStorageFailedEntryIds] = useState(() => new Set());
   const timers = useRef(new Map());
+  const inFlight = useRef(new Set());
+  const queued = useRef(new Set());
   const pointInputs = useRef(new Map());
   const currentPerson = useRef(null);
 
@@ -77,29 +81,57 @@ const PersonDetailPage = () => {
     setPerson(next);
   }, []);
 
+  const applySettings = (updated) => {
+    const next = { ...updated, entries: currentPerson.current.entries };
+    setCurrentPerson(next);
+    api.writeCache(`/api/people/${encodeURIComponent(personId)}`, next);
+  };
+
   const persistEntry = useCallback(async (entryId) => {
-    const current = currentPerson.current;
-    const entry = current?.entries?.find((item) => item.id === entryId);
+    const entry = currentPerson.current?.entries.find((item) => item.id === entryId);
     if (!entry || !user?.id) return;
+    if (inFlight.current.has(entryId)) {
+      queued.current.add(entryId);
+      return;
+    }
+    inFlight.current.add(entryId);
     setSavingEntryIds((items) => new Set(items).add(entryId));
     try {
       const pending = readPendingEntries(user.id, personId);
       if (pending.some((item) => item.id === entryId)) {
         await api.createPersonEntry(personId, { id: entry.id, created_at: entry.created_at });
-        writePendingEntries(user.id, personId, pending.filter((item) => item.id !== entryId));
+        writePendingEntries(user.id, personId, readPendingEntries(user.id, personId).filter((item) => item.id !== entryId));
+        setPendingEntryIds((items) => { const next = new Set(items); next.delete(entryId); return next; });
       }
-      await api.updatePersonEntry(personId, entryId, entry.sections);
+      const saved = await api.updatePersonEntry(personId, entryId, entry.sections, entry.updated_at ?? null);
       const draft = readEntryDraft(user.id, personId, entryId);
-      if (draft && JSON.stringify(draft.sections) === JSON.stringify(entry.sections)) removeEntryDraft(user.id, personId, entryId);
+      if (draft && JSON.stringify(draft.sections) === JSON.stringify(entry.sections)) {
+        removeEntryDraft(user.id, personId, entryId);
+      } else if (draft) {
+        localStorage.setItem(draftKey(user.id, personId, entryId), JSON.stringify({ ...draft, updated_at: saved.updated_at }));
+      }
+      const current = currentPerson.current;
+      const entries = current.entries.map((item) => item.id === entryId ? { ...item, updated_at: saved.updated_at } : item);
+      setCurrentPerson({ ...current, entries });
+      const path = `/api/people/${encodeURIComponent(personId)}`;
+      const cached = api.readCache(path);
+      if (cached) {
+        api.writeCache(path, { ...cached, entries: [...cached.entries.filter((item) => item.id !== entryId), { ...entry, updated_at: saved.updated_at }] });
+      }
       setFailedEntryIds((items) => { const next = new Set(items); next.delete(entryId); return next; });
-      setPendingEntryIds((items) => { const next = new Set(items); next.delete(entryId); return next; });
       setStorageFailedEntryIds((items) => { const next = new Set(items); next.delete(entryId); return next; });
     } catch (error) {
       setFailedEntryIds((items) => new Set(items).add(entryId));
+      if (error.status === 409) {
+        queued.current.delete(entryId);
+        toast.error(error.message);
+      }
     } finally {
+      inFlight.current.delete(entryId);
       setSavingEntryIds((items) => { const next = new Set(items); next.delete(entryId); return next; });
+      if (queued.current.delete(entryId)) persistEntry(entryId);
     }
-  }, [personId, user?.id]);
+  }, [personId, setCurrentPerson, user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -111,10 +143,10 @@ const PersonDetailPage = () => {
         const combined = [...loaded.entries, ...pending.filter((entry) => !knownIds.has(entry.id))];
         const entries = combined.map((entry) => {
           const draft = readEntryDraft(user?.id, personId, entry.id);
-          return draft?.sections ? { ...entry, sections: draft.sections } : entry;
+          return draft?.sections ? { ...entry, sections: draft.sections, updated_at: draft.updated_at ?? null } : entry;
         });
         const recovered = entries.filter((entry, index) => entry.sections !== combined[index].sections);
-        const next = { ...loaded, entries: entries.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)) };
+        const next = { ...loaded, template_sections: cardTemplate(loaded.template_sections), entries };
         if (!active) return;
         setCurrentPerson(next);
         setFailedEntryIds(new Set(recovered.map((entry) => entry.id)));
@@ -130,7 +162,10 @@ const PersonDetailPage = () => {
     load();
     return () => {
       active = false;
-      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current.forEach((timer, entryId) => {
+        window.clearTimeout(timer);
+        if (navigator.onLine) persistEntry(entryId);
+      });
       timers.current.clear();
     };
   }, [personId, persistEntry, setCurrentPerson, user?.id]);
@@ -153,15 +188,21 @@ const PersonDetailPage = () => {
   }, [personId, persistEntry, user?.id]);
 
   const updateEntry = (entryId, update) => {
-    const next = {
-      ...currentPerson.current,
-      entries: currentPerson.current.entries.map((entry) => entry.id === entryId ? update(entry) : entry),
-    };
-    setCurrentPerson(next);
-    const entry = next.entries.find((item) => item.id === entryId);
+    const current = currentPerson.current;
+    const existing = current.entries.find((item) => item.id === entryId);
+    const entry = update(existing || { id: CARD_ID, created_at: new Date().toISOString(), sections: [] });
+    const entries = existing ? current.entries.map((item) => item.id === entryId ? entry : item) : [entry, ...current.entries];
+    setCurrentPerson({ ...current, entries });
     if (user?.id) {
       try {
-        localStorage.setItem(draftKey(user.id, personId, entryId), JSON.stringify({ sections: entry.sections, savedAt: Date.now() }));
+        if (!existing) {
+          const pending = [...readPendingEntries(user.id, personId), entry];
+          if (!writePendingEntries(user.id, personId, pending)) throw new Error('Storage unavailable');
+          setPendingEntryIds((items) => new Set(items).add(entry.id));
+        }
+        localStorage.setItem(draftKey(user.id, personId, entryId), JSON.stringify({
+          sections: entry.sections, updated_at: entry.updated_at ?? null, savedAt: Date.now(),
+        }));
         setStorageFailedEntryIds((items) => { const copy = new Set(items); copy.delete(entryId); return copy; });
       } catch {
         setStorageFailedEntryIds((items) => new Set(items).add(entryId));
@@ -169,37 +210,14 @@ const PersonDetailPage = () => {
     }
     const previous = timers.current.get(entryId);
     if (previous) window.clearTimeout(previous);
+    if (!navigator.onLine) {
+      timers.current.delete(entryId);
+      return;
+    }
     timers.current.set(entryId, window.setTimeout(() => {
       timers.current.delete(entryId);
       persistEntry(entryId);
     }, 650));
-  };
-
-  const createEntry = async () => {
-    const now = new Date().toISOString();
-    const entry = {
-      id: makeId(),
-      created_at: now,
-      sections: person.template_sections.map((section) => ({ ...section, points: [] })),
-    };
-    if (!online) {
-      if (!user?.id) { toast.error('Не удалось сохранить запись на этом устройстве'); return; }
-      if (!writePendingEntries(user.id, personId, [...readPendingEntries(user.id, personId), entry])) {
-        toast.error('Недостаточно места на устройстве для сохранения записи');
-        return;
-      }
-      setCurrentPerson({ ...currentPerson.current, entries: [entry, ...currentPerson.current.entries] });
-      setPendingEntryIds((items) => new Set(items).add(entry.id));
-      toast.success('Запись сохранена на устройстве и отправится при подключении');
-      return;
-    }
-    try {
-      const saved = await api.createPersonEntry(personId, { id: entry.id, created_at: entry.created_at });
-      const next = { ...currentPerson.current, entries: [saved, ...currentPerson.current.entries] };
-      setCurrentPerson(next);
-    } catch (error) {
-      toast.error(error.message || 'Не удалось создать запись');
-    }
   };
 
   const changeTopics = (index, value) => setTopicsDraft((items) => items.map((item, itemIndex) => itemIndex === index ? value : item));
@@ -207,7 +225,7 @@ const PersonDetailPage = () => {
     setTopicsSaving(true);
     try {
       const updated = await api.updatePerson(personId, { discussion_topics: topicsDraft.map((topic) => topic.trim()).filter(Boolean) });
-      setCurrentPerson(updated);
+      applySettings(updated);
       setTopicsEditing(false);
       toast.success('Темы сохранены');
     } catch (error) { toast.error(error.message || 'Не удалось сохранить темы'); }
@@ -220,9 +238,9 @@ const PersonDetailPage = () => {
     setTemplateSaving(true);
     try {
       const updated = await api.updatePerson(personId, { template_sections: sections });
-      setCurrentPerson(updated);
+      applySettings(updated);
       setTemplateOpen(false);
-      toast.success('Шаблон обновлён. Существующие записи не изменились.');
+      toast.success('Сферы обновлены');
     } catch (error) { toast.error(error.message || 'Не удалось сохранить шаблон'); }
     finally { setTemplateSaving(false); }
   };
@@ -231,7 +249,7 @@ const PersonDetailPage = () => {
     setRenameSaving(true);
     try {
       const updated = await api.updatePerson(personId, { name: renameDraft.trim() });
-      setCurrentPerson(updated);
+      applySettings(updated);
       setRenameOpen(false);
     } catch (error) { toast.error(error.message || 'Не удалось изменить имя'); }
     finally { setRenameSaving(false); }
@@ -254,45 +272,27 @@ const PersonDetailPage = () => {
     } catch (error) { toast.error(error.message || 'Не удалось удалить человека'); }
   };
 
-  const removeEntry = async () => {
-    if (!deleteEntryId) return;
-    try {
-      await api.deletePersonEntry(personId, deleteEntryId);
-      if (user?.id) removeEntryDraft(user.id, personId, deleteEntryId);
-      if (user?.id) writePendingEntries(user.id, personId, readPendingEntries(user.id, personId).filter((entry) => entry.id !== deleteEntryId));
-      const timer = timers.current.get(deleteEntryId);
-      if (timer) window.clearTimeout(timer);
-      timers.current.delete(deleteEntryId);
-      const next = { ...currentPerson.current, entries: currentPerson.current.entries.filter((entry) => entry.id !== deleteEntryId) };
-      setCurrentPerson(next);
-      setDeleteEntryId(null);
-    } catch (error) { toast.error(error.message || 'Не удалось удалить запись'); }
+  const addPoint = (section, text = '') => {
+    const id = makeId();
+    const now = new Date().toISOString();
+    updateEntry(CARD_ID, (entry) => changeSection(entry, section, (points) => [
+      { id, text, created_at: now }, ...points,
+    ], now));
+    window.setTimeout(() => pointInputs.current.get(id)?.focus(), 0);
   };
 
-  const addPoint = (entryId, sectionId) => {
-    const pointId = makeId();
-    updateEntry(entryId, (entry) => ({
-      ...entry,
-      sections: entry.sections.map((section) => section.id === sectionId
-        ? { ...section, points: [...section.points, { id: pointId, text: '' }] }
-        : section),
-    }));
-    window.setTimeout(() => pointInputs.current.get(pointId)?.focus(), 0);
+  const changePoint = (section, point, text) => {
+    const now = new Date().toISOString();
+    updateEntry(point.entryId, (entry) => changeSection(entry, section, (points) => (
+      points.map((item) => item.id === point.id ? { ...item, text } : item)
+    ), now));
   };
 
-  const changePoint = (entryId, sectionId, pointId, text) => updateEntry(entryId, (entry) => ({
-    ...entry,
-    sections: entry.sections.map((section) => section.id === sectionId
-      ? { ...section, points: section.points.map((point) => point.id === pointId ? { ...point, text } : point) }
-      : section),
-  }));
-
-  const removePoint = (entryId, sectionId, pointId) => updateEntry(entryId, (entry) => ({
-    ...entry,
-    sections: entry.sections.map((section) => section.id === sectionId
-      ? { ...section, points: section.points.filter((point) => point.id !== pointId) }
-      : section),
-  }));
+  const removePoint = (section, point) => {
+    updateEntry(point.entryId, (entry) => changeSection(entry, section, (points) => (
+      points.filter((item) => item.id !== point.id)
+    ), new Date().toISOString()));
+  };
 
   if (loading) return <div className="min-h-screen bg-muted/25"><AppHeader /><main className="py-20 text-center text-sm text-muted-foreground">Загрузка…</main><BottomNav /></div>;
   if (!person) return <div className="min-h-screen bg-muted/25"><AppHeader /><main className="mx-auto max-w-lg px-4 py-16 text-center"><h1 className="font-semibold">Человек не найден</h1><Button className="mt-4" onClick={() => navigate('/people')}>К списку людей</Button></main><BottomNav /></div>;
@@ -345,53 +345,69 @@ const PersonDetailPage = () => {
           )}
         </section>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="text-xl font-bold tracking-tight">История общения</h2><p className="mt-1 text-sm text-muted-foreground">Новые записи появляются сверху</p></div>
-          <Button type="button" onClick={createEntry} className="h-11 rounded-xl"><Plus className="mr-2 h-4 w-4" />Новая запись</Button>
+        <div className="mt-6 flex items-center justify-between gap-3">
+          <h2 className="text-xl font-bold">История общения</h2>
+          <span className="text-right text-xs text-muted-foreground" role="status">
+            {storageFailedEntryIds.size ? 'Не сохранено на устройстве' : !online ? 'Нет сети · на устройстве' :
+              savingEntryIds.size ? 'Сохраняем…' : failedEntryIds.size ? 'Черновик на устройстве' :
+              pendingEntryIds.size || timers.current.size ? 'Ожидает сохранения' : 'Сохранено'}
+          </span>
         </div>
-        {!online && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Нет интернета. Новые записи и тезисы сохраняются на этом устройстве и синхронизируются при подключении.</p>}
-        <div className="mt-4 space-y-4">
-          {!person.entries.length ? (
-            <div className="rounded-2xl border border-dashed border-border bg-card/60 px-5 py-10 text-center">
-              <p className="font-semibold">Записей пока нет</p><p className="mt-1 text-sm text-muted-foreground">Создайте первую запись после общения или начните заполнять её прямо сейчас.</p>
-            </div>
-          ) : person.entries.map((entry) => (
-            <article key={entry.id} className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
-              <header className="flex items-start justify-between gap-3 border-b border-border/60 px-4 py-3">
-                <div><h3 className="font-semibold">{formatDate(entry.created_at)}</h3><p className="mt-0.5 text-xs text-muted-foreground">{savingEntryIds.has(entry.id) ? 'Сохраняем…' : storageFailedEntryIds.has(entry.id) ? 'Не сохранено на устройстве' : pendingEntryIds.has(entry.id) ? 'На устройстве · ждёт подключения' : failedEntryIds.has(entry.id) ? 'Черновик сохранён на устройстве' : 'Сохранено'}</p></div>
-                <Button type="button" variant="ghost" size="icon" aria-label={`Удалить запись от ${formatDate(entry.created_at)}`} title="Удалить запись" onClick={() => setDeleteEntryId(entry.id)}><Trash2 className="h-4 w-4" /></Button>
-              </header>
-              <div className="divide-y divide-border/60 px-4">
-                {entry.sections.map((section) => (
-                  <section key={section.id} className="py-4">
-                    <h4 className="text-sm font-semibold text-foreground">{section.label}</h4>
-                    {section.points.length > 0 && <ul className="mt-2 space-y-2">
-                      {section.points.map((point) => (
-                        <li key={point.id} className="flex items-start gap-2">
-                          <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
-                          <Textarea ref={(node) => { if (node) pointInputs.current.set(point.id, node); else pointInputs.current.delete(point.id); }} value={point.text} maxLength={3000} rows={2} aria-label={`${section.label}: тезис`} placeholder="Одна отдельная мысль" onChange={(event) => changePoint(entry.id, section.id, point.id, event.target.value)} className="min-h-[52px] resize-y border-transparent bg-muted/30 text-sm shadow-none focus-visible:border-input focus-visible:bg-background" />
-                          <Button type="button" variant="ghost" size="icon" aria-label={`Удалить тезис из раздела ${section.label}`} title="Удалить тезис" onClick={() => removePoint(entry.id, section.id, point.id)}><X className="h-4 w-4" /></Button>
-                        </li>
-                      ))}
-                    </ul>}
-                    <Button type="button" variant="ghost" size="sm" onClick={() => addPoint(entry.id, section.id)} className="mt-1 h-8 px-2 text-primary"><Plus className="mr-1 h-4 w-4" />Тезис</Button>
-                  </section>
-                ))}
-              </div>
-            </article>
-          ))}
-        </div>
+        <article className="mt-4 overflow-hidden rounded-2xl border border-border/70 bg-card px-4 shadow-sm" aria-label="Карточка общения">
+          <div className="divide-y divide-border/60">
+            {personCard(person).map((section) => (
+              <section key={section.id} className="py-4" aria-label={section.label}>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="min-w-0 break-words text-sm font-semibold">{section.label}</h3>
+                  <NoteDate value={section.updated_at} label="Изменено" />
+                </div>
+                {section.points.length > 0 && <ul className="mt-2 space-y-2">
+                  {section.points.map((point) => (
+                    <li key={`${point.entryId}:${point.id}`} className="flex items-start gap-2">
+                      <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
+                      <div className="min-w-0 flex-1">
+                        <Textarea
+                          ref={(node) => { if (node) pointInputs.current.set(point.id, node); else pointInputs.current.delete(point.id); }}
+                          value={point.text} maxLength={3000} rows={2} aria-label={`${section.label}: тезис`}
+                          placeholder={isSummary(section) ? 'Итоговое резюме' : 'Одна отдельная мысль'}
+                          onChange={(event) => changePoint(section, point, event.target.value)}
+                          className="min-h-[52px] resize-y border-transparent bg-muted/30 text-sm shadow-none focus-visible:border-input focus-visible:bg-background"
+                        />
+                        <div className="mt-0.5 text-right"><NoteDate value={point.created_at} label="Добавлено" /></div>
+                      </div>
+                      <Button type="button" variant="ghost" size="icon" aria-label={`Удалить тезис из раздела ${section.label}`} title="Удалить тезис" onClick={() => removePoint(section, point)}><X className="h-4 w-4" /></Button>
+                    </li>
+                  ))}
+                </ul>}
+                {isSummary(section) ? !section.points.length && (
+                  <Textarea aria-label="Итоговое резюме" placeholder="Итоговое резюме" value="" maxLength={3000} rows={2}
+                    className="mt-2 text-sm" onChange={(event) => addPoint(section, event.target.value)} />
+                ) : (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => addPoint(section)} aria-label={`Добавить тезис: ${section.label}`} className="mt-1 h-8 px-2 text-primary"><Plus className="mr-1 h-4 w-4" />Тезис</Button>
+                )}
+              </section>
+            ))}
+          </div>
+        </article>
 
-        <Button type="button" variant="outline" className="mt-6 w-full" onClick={() => { setTemplateDraft(person.template_sections.map((item) => ({ ...item }))); setTemplateOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Настроить шаблон записей</Button>
+        <Button type="button" variant="outline" className="mt-6 w-full" onClick={() => { setTemplateDraft(person.template_sections.map((item) => ({ ...item }))); setTemplateOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Настроить сферы</Button>
       </main>
       <BottomNav />
 
       <Dialog open={templateOpen} onOpenChange={setTemplateOpen}>
         <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-lg overflow-y-auto top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
-          <DialogHeader><DialogTitle>Шаблон записей</DialogTitle><DialogDescription>Изменения применятся к новым записям. История останется прежней.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Сферы карточки</DialogTitle><DialogDescription>Сферы с тезисами сохраняются в карточке.</DialogDescription></DialogHeader>
           <div className="space-y-2">
-            {templateDraft.map((section, index) => <div key={section.id} className="flex items-center gap-2"><Input value={section.label} maxLength={80} aria-label={`Раздел шаблона ${index + 1}`} onChange={(event) => setTemplateDraft((items) => items.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} /><Button type="button" variant="ghost" size="icon" aria-label={`Удалить раздел ${section.label || index + 1}`} onClick={() => setTemplateDraft((items) => items.filter((_, i) => i !== index))}><X className="h-4 w-4" /></Button></div>)}
-            <Button type="button" variant="outline" size="sm" onClick={() => setTemplateDraft((items) => [...items, { id: makeId(), label: '' }])}><Plus className="mr-1.5 h-4 w-4" />Добавить раздел</Button>
+            {templateDraft.map((section, index) => (
+              <div key={section.id} className="flex items-center gap-2">
+                <Input value={section.label} maxLength={80} aria-label={`Раздел шаблона ${index + 1}`}
+                  onChange={(event) => setTemplateDraft((items) => items.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
+                {!isSummary(section) && section.id !== 'other' && (
+                  <Button type="button" variant="ghost" size="icon" aria-label={`Удалить раздел ${section.label || index + 1}`} onClick={() => setTemplateDraft((items) => items.filter((_, i) => i !== index))}><X className="h-4 w-4" /></Button>
+                )}
+              </div>
+            ))}
+            <Button type="button" variant="outline" size="sm" disabled={templateDraft.length >= 30} onClick={() => setTemplateDraft((items) => cardTemplate([...items, { id: makeId(), label: '' }]))}><Plus className="mr-1.5 h-4 w-4" />Добавить раздел</Button>
           </div>
           <DialogFooter><Button type="button" variant="ghost" onClick={() => setTemplateOpen(false)}>Отмена</Button><Button type="button" onClick={saveTemplate} disabled={templateSaving}>{templateSaving ? 'Сохраняем…' : 'Сохранить шаблон'}</Button></DialogFooter>
         </DialogContent>
@@ -401,9 +417,6 @@ const PersonDetailPage = () => {
         <DialogContent className="max-w-md"><DialogHeader><DialogTitle>Изменить имя</DialogTitle><DialogDescription>Существующие записи и тезисы сохранятся.</DialogDescription></DialogHeader><Input value={renameDraft} maxLength={120} aria-label="Имя человека" onChange={(event) => setRenameDraft(event.target.value)} /><DialogFooter><Button type="button" variant="ghost" onClick={() => setRenameOpen(false)}>Отмена</Button><Button type="button" onClick={saveName} disabled={!renameDraft.trim() || renameSaving}>{renameSaving ? 'Сохраняем…' : 'Сохранить'}</Button></DialogFooter></DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(deleteEntryId)} onOpenChange={(open) => { if (!open) setDeleteEntryId(null); }}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить запись?</AlertDialogTitle><AlertDialogDescription>Её тезисы будут удалены без возможности восстановления.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={(event) => { event.preventDefault(); removeEntry(); }}>Удалить запись</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
       <AlertDialog open={deletePersonOpen} onOpenChange={setDeletePersonOpen}>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить {person.name}?</AlertDialogTitle><AlertDialogDescription>Все темы и записи этого человека будут удалены без возможности восстановления.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={(event) => { event.preventDefault(); removePerson(); }}>Удалить человека</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
       </AlertDialog>
