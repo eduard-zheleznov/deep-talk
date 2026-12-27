@@ -114,7 +114,7 @@ const PeoplePage = () => {
             <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
               {people.map((person) => {
                 const { color, due } = contactStatus(person.last_point_at, person.contact_interval, today);
-                const title = `Частота общения и аватар: ${person.name}${due ? `. ${statuses[color]} · ${due.toLocaleDateString('ru-RU')}` : ''}`;
+                const title = `Настройки человека: ${person.name}${due ? `. ${statuses[color]} · ${due.toLocaleDateString('ru-RU')}` : ''}`;
                 return (
                   <div key={person.id} className="flex items-center pl-4 transition-colors hover:bg-muted/40">
                     <button type="button" aria-label={title} title={title} onClick={() => setEditing(person)}

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, ChevronUp, Plus, Pencil, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Plus, Pencil, Settings, Trash2, UserRound, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
+import { PersonContactDialog } from '../components/PersonContactDialog';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -88,9 +89,7 @@ const PersonDetailPage = () => {
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateDraft, setTemplateDraft] = useState([]);
   const [templateSaving, setTemplateSaving] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameDraft, setRenameDraft] = useState('');
-  const [renameSaving, setRenameSaving] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [deletePersonOpen, setDeletePersonOpen] = useState(false);
   const [savingEntryIds, setSavingEntryIds] = useState(() => new Set());
   const [failedEntryIds, setFailedEntryIds] = useState(() => new Set());
@@ -271,14 +270,14 @@ const PersonDetailPage = () => {
     finally { setTemplateSaving(false); }
   };
 
-  const saveName = async () => {
-    setRenameSaving(true);
-    try {
-      const updated = await api.updatePerson(personId, { name: renameDraft.trim() });
-      applySettings(updated);
-      setRenameOpen(false);
-    } catch (error) { toast.error(error.message || 'Не удалось изменить имя'); }
-    finally { setRenameSaving(false); }
+  const saveContact = async (settings) => {
+    const updated = await api.updatePerson(personId, settings);
+    applySettings(updated);
+    const people = api.readCache('/api/people');
+    if (Array.isArray(people)) {
+      api.writeCache('/api/people', people.map((item) => item.id === updated.id ? updated : item));
+    }
+    toast.success('Настройки сохранены');
   };
 
   const removePerson = async () => {
@@ -331,7 +330,7 @@ const PersonDetailPage = () => {
           <Button type="button" variant="ghost" size="icon" aria-label="Назад к людям" onClick={() => navigate('/people')}><ArrowLeft className="h-5 w-5" /></Button>
           <h1 className="truncate text-center text-lg font-semibold">{person.name}</h1>
           <div className="flex items-center">
-            <Button type="button" variant="ghost" size="icon" aria-label="Переименовать человека" title="Переименовать" onClick={() => { setRenameDraft(person.name); setRenameOpen(true); }}><Pencil className="h-4 w-4" /></Button>
+            <Button type="button" variant="ghost" size="icon" aria-label="Настройки человека" title="Настройки человека" onClick={() => setSettingsOpen(true)}><Settings className="h-5 w-5" /></Button>
             <Button type="button" variant="ghost" size="icon" aria-label="Удалить человека" title="Удалить человека" onClick={() => setDeletePersonOpen(true)}><Trash2 className="h-4 w-4" /></Button>
           </div>
         </div>
@@ -438,9 +437,7 @@ const PersonDetailPage = () => {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
-        <DialogContent className="max-w-md"><DialogHeader><DialogTitle>Изменить имя</DialogTitle><DialogDescription>Существующие записи и тезисы сохранятся.</DialogDescription></DialogHeader><Input value={renameDraft} maxLength={120} aria-label="Имя человека" onChange={(event) => setRenameDraft(event.target.value)} /><DialogFooter><Button type="button" variant="ghost" onClick={() => setRenameOpen(false)}>Отмена</Button><Button type="button" onClick={saveName} disabled={!renameDraft.trim() || renameSaving}>{renameSaving ? 'Сохраняем…' : 'Сохранить'}</Button></DialogFooter></DialogContent>
-      </Dialog>
+      {settingsOpen && <PersonContactDialog person={person} onSave={saveContact} onClose={() => setSettingsOpen(false)} />}
 
       <AlertDialog open={deletePersonOpen} onOpenChange={setDeletePersonOpen}>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить {person.name}?</AlertDialogTitle><AlertDialogDescription>Все темы и записи этого человека будут удалены без возможности восстановления.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={(event) => { event.preventDefault(); removePerson(); }}>Удалить человека</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
