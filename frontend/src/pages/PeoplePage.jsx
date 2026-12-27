@@ -8,6 +8,16 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { toast } from 'sonner';
+import { PersonContactDialog } from '../components/PersonContactDialog';
+import { contactStatus } from '../utils/personContact';
+
+const colors = {
+  neutral: 'bg-primary/10 text-primary border-transparent',
+  green: 'bg-emerald-50 text-emerald-700 border-emerald-500',
+  yellow: 'bg-amber-50 text-amber-700 border-amber-400',
+  red: 'bg-red-50 text-red-700 border-red-500',
+};
+const statuses = { neutral: '', green: 'Вовремя', yellow: 'Срок близко', red: 'Просрочено' };
 
 const formatDate = (value) => {
   if (!value) return 'Пока нет тезисов';
@@ -24,6 +34,18 @@ const PeoplePage = () => {
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [today, setToday] = useState(() => new Date());
+
+  useEffect(() => {
+    const update = () => setToday(new Date());
+    const timer = window.setInterval(update, 60000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -33,6 +55,15 @@ const PeoplePage = () => {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+
+  const saveContact = async (settings) => {
+    const saved = await api.updatePerson(editing.id, settings);
+    const next = people.map((item) => item.id === saved.id ? saved : item);
+    setPeople(next);
+    api.writeCache('/api/people', next);
+    api.writeCache(`/api/people/${encodeURIComponent(saved.id)}`, saved);
+    toast.success('Настройки сохранены');
+  };
 
   const createPerson = async (event) => {
     event.preventDefault();
@@ -81,31 +112,37 @@ const PeoplePage = () => {
             </div>
           ) : (
             <div className="overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm divide-y divide-border/60">
-              {people.map((person) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  onClick={() => navigate(`/people/${person.id}`)}
-                  className="flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
-                >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><UserRound className="h-5 w-5" /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{person.name}</span>
-                    <span className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-                      <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                      <span>{formatDate(person.last_note_at)}</span>
-                      {person.points_count > 0 && <span className="ml-1">· {person.points_count} {{ one: 'тезис', few: 'тезиса', many: 'тезисов' }[new Intl.PluralRules('ru').select(person.points_count)]}</span>}
-                    </span>
-                  </span>
-                  <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
-                </button>
-              ))}
+              {people.map((person) => {
+                const { color, due } = contactStatus(person.last_point_at, person.contact_interval, today);
+                const title = `Частота общения и аватар: ${person.name}${due ? `. ${statuses[color]} · ${due.toLocaleDateString('ru-RU')}` : ''}`;
+                return (
+                  <div key={person.id} className="flex items-center pl-4 transition-colors hover:bg-muted/40">
+                    <button type="button" aria-label={title} title={title} onClick={() => setEditing(person)}
+                      className={`grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${colors[color]}`}>
+                      {person.avatar ? <img src={person.avatar} alt="" className="h-full w-full object-cover" /> : <UserRound className="h-5 w-5" />}
+                    </button>
+                    <button type="button" onClick={() => navigate(`/people/${person.id}`)}
+                      className="flex min-w-0 flex-1 items-center gap-3 py-4 pl-3 pr-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">{person.name}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                          <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                          <span>{formatDate(person.last_point_at === undefined ? person.last_note_at : person.last_point_at)}</span>
+                          {person.points_count > 0 && <span className="ml-1">· {person.points_count} {{ one: 'тезис', few: 'тезиса', many: 'тезисов' }[new Intl.PluralRules('ru').select(person.points_count)]}</span>}
+                        </span>
+                      </span>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
       </main>
       <BottomNav />
 
+      {editing && <PersonContactDialog person={editing} onSave={saveContact} onClose={() => setEditing(null)} />}
       <Dialog open={createOpen} onOpenChange={(open) => { if (!saving) setCreateOpen(open); }}>
         <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-md overflow-y-auto top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
           <DialogHeader>

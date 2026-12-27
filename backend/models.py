@@ -1,5 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from typing import Optional, List, Dict, Any, Literal
+from base64 import b64decode
+from binascii import Error as Base64Error
 from datetime import datetime
 from enum import Enum
 
@@ -123,10 +125,36 @@ class PersonTemplateSection(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=80)
 
+class ContactInterval(BaseModel):
+    amount: int = Field(strict=True, ge=1, le=3650)
+    unit: Literal["days", "weeks", "months", "years"]
+
+    @model_validator(mode="after")
+    def validate_length(self):
+        if self.amount > {"days": 3650, "weeks": 520, "months": 120, "years": 10}[self.unit]:
+            raise ValueError("Слишком большой интервал общения")
+        return self
+
+
 class PersonSettingsUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     discussion_topics: Optional[List[str]] = Field(default=None, max_length=100)
     template_sections: Optional[List[PersonTemplateSection]] = Field(default=None, max_length=30)
+    contact_interval: Optional[ContactInterval] = None
+    avatar: Optional[str] = Field(default=None, max_length=65536, pattern=r"^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$")
+
+    @field_validator("avatar")
+    @classmethod
+    def validate_avatar(cls, value):
+        if value is None:
+            return None
+        try:
+            data = b64decode(value.split(",", 1)[1], validate=True)
+        except Base64Error as error:
+            raise ValueError("Некорректное изображение") from error
+        if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+            raise ValueError("Некорректное изображение")
+        return value
 
 class PersonNotePoint(BaseModel):
     id: str = Field(min_length=1, max_length=64)

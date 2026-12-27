@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronUp, Plus, Pencil, Trash2, UserRound, X } from 'lucide-react';
 import { api } from '../api/client';
@@ -46,6 +46,32 @@ const NoteDate = ({ value, label }) => {
   if (!value || Number.isNaN(Date.parse(value))) return null;
   const title = `${label}: ${fullDate.format(new Date(value))}`;
   return <time dateTime={value} title={title} aria-label={title} className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{shortDate.format(new Date(value))}</time>;
+};
+
+const ThesisField = ({ point, inputs, ...props }) => {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const field = ref.current;
+    inputs.current.set(point.id, field);
+    return () => inputs.current.delete(point.id);
+  }, [inputs, point.id]);
+  useLayoutEffect(() => {
+    const field = ref.current;
+    const fit = () => {
+      field.style.height = 'auto';
+      field.style.height = `${field.scrollHeight + 2}px`;
+    };
+    fit();
+    // The final font may wrap a line differently after the first render.
+    if (document.fonts?.status === 'loading') {
+      document.fonts.ready.then(() => { if (ref.current === field) fit(); });
+    }
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [point.text]);
+  return <Textarea ref={ref} value={point.text} maxLength={3000} rows={1}
+    className="min-h-[56px] resize-none overflow-hidden border-transparent bg-muted/30 text-base shadow-none focus-visible:border-input focus-visible:bg-background md:text-base"
+    {...props} />;
 };
 
 const PersonDetailPage = () => {
@@ -366,22 +392,21 @@ const PersonDetailPage = () => {
                     <li key={`${point.entryId}:${point.id}`} className="flex items-start gap-2">
                       <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
                       <div className="min-w-0 flex-1">
-                        <Textarea
-                          ref={(node) => { if (node) pointInputs.current.set(point.id, node); else pointInputs.current.delete(point.id); }}
-                          value={point.text} maxLength={3000} rows={2} aria-label={`${section.label}: тезис`}
+                        <ThesisField point={point} inputs={pointInputs} aria-label={`${section.label}: тезис`}
                           placeholder={isSummary(section) ? 'Итоговое резюме' : 'Одна отдельная мысль'}
                           onChange={(event) => changePoint(section, point, event.target.value)}
-                          className="min-h-[52px] resize-y border-transparent bg-muted/30 text-sm shadow-none focus-visible:border-input focus-visible:bg-background"
                         />
-                        <div className="mt-0.5 text-right"><NoteDate value={point.created_at} label="Добавлено" /></div>
                       </div>
-                      <Button type="button" variant="ghost" size="icon" aria-label={`Удалить тезис из раздела ${section.label}`} title="Удалить тезис" onClick={() => removePoint(section, point)}><X className="h-4 w-4" /></Button>
+                      <div className="flex shrink-0 flex-col items-center">
+                        <Button type="button" variant="ghost" size="icon" aria-label={`Удалить тезис из раздела ${section.label}`} title="Удалить тезис" onClick={() => removePoint(section, point)}><X className="h-4 w-4" /></Button>
+                        <NoteDate value={point.created_at} label="Добавлено" />
+                      </div>
                     </li>
                   ))}
                 </ul>}
                 {isSummary(section) ? !section.points.length && (
                   <Textarea aria-label="Итоговое резюме" placeholder="Итоговое резюме" value="" maxLength={3000} rows={2}
-                    className="mt-2 text-sm" onChange={(event) => addPoint(section, event.target.value)} />
+                    className="mt-2 text-base md:text-base" onChange={(event) => addPoint(section, event.target.value)} />
                 ) : (
                   <Button type="button" variant="ghost" size="sm" onClick={() => addPoint(section)} aria-label={`Добавить тезис: ${section.label}`} className="mt-1 h-8 px-2 text-primary"><Plus className="mr-1 h-4 w-4" />Тезис</Button>
                 )}

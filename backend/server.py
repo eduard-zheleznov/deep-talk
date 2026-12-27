@@ -660,7 +660,10 @@ def public_person(person: dict) -> dict:
     person = {key: value for key, value in person.items() if key not in {"_id", "owner_id"}}
     person["template_sections"] = card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE))
     sections = [(entry, section) for entry in person.get("entries", []) for section in entry.get("sections", [])]
-    person["points_count"] = sum(bool(point["text"].strip()) for _, section in sections for point in section.get("points", []))
+    points = [point.get("created_at") or entry["created_at"] for entry, section in sections
+              for point in section.get("points", []) if point["text"].strip()]
+    person["points_count"] = len(points)
+    person["last_point_at"] = max(points, default=None)
     person["last_note_at"] = max(
         (section.get("updated_at") or entry["created_at"] for entry, section in sections
          if section.get("updated_at") or any(point["text"].strip() for point in section.get("points", []))),

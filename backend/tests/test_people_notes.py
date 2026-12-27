@@ -81,6 +81,43 @@ def test_stale_card_update_cannot_overwrite_a_newer_revision(monkeypatch):
     assert error.value.status_code == 409
 
 
+def test_contact_date_uses_last_nonempty_point_not_last_edit_or_deletion():
+    person = {"entries": [
+        {"created_at": "2026-01-01T00:00:00+00:00", "sections": [
+            {"updated_at": "2026-12-27T12:00:00+00:00", "points": [{"text": "Старый тезис"}]},
+        ]},
+        {"created_at": "2026-01-02T00:00:00+00:00", "sections": [
+            {"points": [{"text": "Планы", "created_at": "2026-12-10T00:00:00+00:00"},
+                        {"text": " ", "created_at": "2026-12-27T11:00:00+00:00"}]},
+        ]},
+    ]}
+    result = server.public_person(person)
+    assert result["last_point_at"] == "2026-12-10T00:00:00+00:00"
+    assert result["points_count"] == 2
+    assert server.public_person({"entries": []})["last_point_at"] is None
+
+
+def test_contact_settings_are_optional_and_bounded():
+    from models import PersonSettingsUpdate
+    from pydantic import ValidationError
+
+    assert PersonSettingsUpdate(contact_interval=None, avatar=None).model_dump(exclude_unset=True) == {
+        "avatar": None, "contact_interval": None,
+    }
+    assert PersonSettingsUpdate(name="Мама").model_dump(exclude_unset=True) == {"name": "Мама"}
+    for unit, amount in [("days", 1), ("weeks", 2), ("months", 6), ("years", 1)]:
+        interval = {"unit": unit, "amount": amount}
+        assert PersonSettingsUpdate(contact_interval=interval).model_dump()["contact_interval"] == interval
+    for invalid in [{"amount": 0, "unit": "days"}, {"amount": 1, "unit": "hours"},
+                    {"amount": 1000, "unit": "years"}, {"amount": 1.5, "unit": "months"}]:
+        with pytest.raises(ValidationError):
+            PersonSettingsUpdate(contact_interval=invalid)
+    for invalid in ["https://example.org/image", "data:image/svg+xml;base64,abc", "data:image/jpeg;base64,abcd",
+                    "data:image/jpeg;base64," + "A" * 65536]:
+        with pytest.raises(ValidationError):
+            PersonSettingsUpdate(avatar=invalid)
+
+
 def test_topics_are_trimmed_deduplicated_and_blank_items_removed():
     assert server.normalize_topics(["  Планы  ", "", "Планы", "Здоровье"]) == ["Планы", "Здоровье"]
 
