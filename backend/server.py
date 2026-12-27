@@ -33,8 +33,9 @@ from auth import (
 )
 from question_priority import aggregate_question_priority
 from question_library import (
-    LIBRARY_ID, PRESET_IDS, apply_selection, catalog_content, legacy_identity, legacy_sets,
+    BASE_SET_IDS, LIBRARY_ID, PRESET_IDS, apply_selection, catalog_content, is_base_preset, legacy_identity, legacy_sets,
     pool_questions, preset_library_id, selection_settings, stabilize_history, validate_catalog_content,
+    unique_library_rows, visible_identity,
 )
 
 ROOT_DIR = Path(__file__).parent
@@ -373,7 +374,7 @@ def scoped_legacy_sets(group: dict, presets: dict) -> list:
     return [
         item for item in legacy_sets(categories or [])
         if item.get("id") != PRESET_IDS[1] and item.get("subcategories")
-        and (item.get("id") != PRESET_IDS[0] or legacy_identity(item) != legacy_identity(presets[PRESET_IDS[0]]))
+        and not is_base_preset(item, presets[PRESET_IDS[0]])
     ]
 
 
@@ -387,8 +388,7 @@ def inherits_preset(group: dict, source: dict, owner_id: str) -> bool:
     raw = group.get("question_categories")
     if raw is None or source["id"] == PRESET_IDS[1]:
         return True
-    return any(item.get("id") == source["id"] and legacy_identity(item) == legacy_identity(source)
-               for item in legacy_sets(raw))
+    return any(is_base_preset(item, source) for item in legacy_sets(raw))
 
 
 async def list_question_library_data(user_id: str) -> dict:
@@ -406,8 +406,9 @@ async def list_question_library_data(user_id: str) -> dict:
             if linked is not None:
                 connected.append(group["id"])
             elif source and inherits_preset(group, source, user_id):
-                raw = next((value for value in (group.get("question_categories") or [])
-                            if value.get("id") == source["id"]), {})
+                raw = next((value for value in legacy_sets(group.get("question_categories") or [])
+                            if value.get("id") == source["id"] or
+                            (source["id"] == PRESET_IDS[0] and is_base_preset(value, source))), {})
                 if raw.get("enabled", source.get("enabled", False)):
                     connected.append(group["id"])
         result.append({"key": key, "kind": "personal", "question_set": apply_selection(item["content"], {}),
@@ -421,7 +422,7 @@ async def list_question_library_data(user_id: str) -> dict:
                                          "question_set": apply_selection(catalog_content(item), {}),
                                          "group_ids": []})
             row["group_ids"].append(group["id"])
-    return {"sets": result + list(legacy.values()),
+    return {"sets": unique_library_rows(result + list(legacy.values())),
             "conversations": [library_group_summary(group, user_id) for group in groups]}
 
 
@@ -522,24 +523,27 @@ async def get_group_question_config_data(group: dict) -> dict:
         await groups_collection.update_one({"id": group["id"]}, {"$set": updates})
         group.update(updates)
 
-    effective = include_global_question_sets(categories, global_parent_set)
+    effective = include_global_question_sets(legacy_sets(categories), global_parent_set)
     linked = group.get("question_library_settings") or {}
     preset_keys = {key: preset_library_id(group["creator_id"], key) for key in PRESET_IDS}
     records = await question_library_collection.find({"_id": {"$in": list(set(preset_keys.values()) | linked.keys())}}).to_list(None)
     library = {record["_id"]: record for record in records}
 
     resolved = []
+    base = None
     for item in effective:
-        preset_key = preset_keys.get(item.get("id"))
+        set_id = item.get("id")
+        preset_key = preset_keys.get(PRESET_IDS[0] if set_id in BASE_SET_IDS else set_id)
         personal = library.get(preset_key)
         if personal is None:
             # The original preset is still available until its owner changes it.
             if preset_key not in linked:
                 resolved.append(item)
             continue
-        if item.get("id") == PRESET_IDS[0]:
-            base = build_default_question_categories(await questions_collection.find({}).to_list(1000))[0]
-            if legacy_identity(item) != legacy_identity(base):
+        if set_id in BASE_SET_IDS:
+            if base is None:
+                base = build_default_question_categories(await questions_collection.find({}).to_list(1000))[0]
+            if not is_base_preset(item, base):
                 resolved.append(item)
                 continue
         if not personal.get("deleted") and preset_key not in linked:
@@ -550,7 +554,7 @@ async def get_group_question_config_data(group: dict) -> dict:
             resolved.append(apply_selection(entry["content"], settings))
 
     # Resolve legacy positional marks against the stored snapshot, never a freshly edited library set.
-    history_for_display = stabilize_history(history, include_global_question_sets(categories, global_parent_set))
+    history_for_display = stabilize_history(history, include_global_question_sets(legacy_sets(categories), global_parent_set))
     question_priority = await get_member_question_priority(get_discussion_member_ids(group))
     return {
         "categories": resolved,
@@ -1029,10 +1033,18 @@ async def get_group_question_config(
         presets = await get_question_presets()
         owned = await owned_question_library(current_user.id, presets)
         present = {item["id"] for item in config["categories"]}
+        visible = {visible_identity(item) for item in config["categories"]}
         for key, item in owned.items():
-            inherited = item.get("preset") in present and group["creator_id"] == current_user.id
-            if key not in present and not inherited and not item.get("deleted"):
+            if item.get("deleted"):
+                continue
+            preset = item.get("preset")
+            inherited = preset in present and group["creator_id"] == current_user.id
+            if preset == PRESET_IDS[0] and group["creator_id"] == current_user.id:
+                inherited = inherits_preset(group, presets[preset], current_user.id)
+            signature = visible_identity(item["content"])
+            if key not in present and not inherited and signature not in visible:
                 config["categories"].append(apply_selection(item["content"], {"enabled": False}))
+                visible.add(signature)
     return GroupQuestionConfig(**config)
 
 
@@ -1079,6 +1091,10 @@ async def create_library_question_set(
     if not isinstance(key, str) or not LIBRARY_ID.fullmatch(key) or uuid.UUID(key[8:]).version != 4:
         raise HTTPException(status_code=422, detail="Некорректный идентификатор набора.")
     content = validate_catalog_content(payload.question_set, key)
+    existing = await list_question_library_data(current_user.id)
+    if any(row["key"] != key and visible_identity(row["question_set"]) == visible_identity(content)
+           for row in existing["sets"]):
+        raise HTTPException(status_code=409, detail="Такой набор уже есть в вашей библиотеке.")
     item = {"_id": key, "owner_id": current_user.id, "content": content}
     try:
         await question_library_collection.insert_one(item)
@@ -1213,18 +1229,17 @@ async def update_group_question_categories(
                 owned_ids.add(key)
 
     raw = group.get("question_categories") or []
-    snapshot = {item.get("id"): item for item in raw if item.get("id") in PRESET_IDS}
+    snapshot = {item.get("id"): item for item in legacy_sets(raw) if item.get("id") in BASE_SET_IDS | {PRESET_IDS[1]}}
     creator_keys = {key: preset_library_id(group["creator_id"], key) for key in PRESET_IDS}
     overrides = {
         item["_id"]: item for item in (
             await question_library_collection.find({"_id": {"$in": list(creator_keys.values())}}).to_list(None)
         )
     }
-    saved_base = snapshot.get(PRESET_IDS[0])
-    base_is_inherited = False
-    if creator_keys[PRESET_IDS[0]] in overrides and saved_base:
+    inherited_bases = set()
+    if creator_keys[PRESET_IDS[0]] in overrides and BASE_SET_IDS.intersection(snapshot):
         source_base = build_default_question_categories(await questions_collection.find({}).to_list(1000))[0]
-        base_is_inherited = legacy_identity(saved_base) == legacy_identity(source_base)
+        inherited_bases = {key for key, item in snapshot.items() if is_base_preset(item, source_base)}
     plain = []
     updates = {}
     for item in payload.categories:
@@ -1233,8 +1248,9 @@ async def update_group_question_categories(
             if key in linked or key in owned_ids:
                 updates[f"question_library_settings.{key}"] = selection_settings(item)
             continue
-        override = overrides.get(creator_keys.get(key))
-        if override and (key == PRESET_IDS[1] or (key == PRESET_IDS[0] and base_is_inherited)):
+        preset = PRESET_IDS[0] if key in inherited_bases else key
+        override = overrides.get(creator_keys.get(preset))
+        if override and (key == PRESET_IDS[1] or key in inherited_bases):
             if not override.get("deleted"):
                 updates[f"question_library_settings.{override['_id']}"] = selection_settings(item)
             continue
@@ -1242,7 +1258,8 @@ async def update_group_question_categories(
     # Keep the source for old history IDs even when a personal preset is edited or hidden.
     plain_ids = {item.get("id") for item in plain}
     for key, item in snapshot.items():
-        if key not in plain_ids and creator_keys[key] in overrides:
+        if key not in plain_ids and (key in inherited_bases or
+                                     (key == PRESET_IDS[1] and creator_keys[key] in overrides)):
             plain.append(item)
     updates["question_categories"] = plain
     await groups_collection.update_one({"id": group_id}, {"$set": updates})

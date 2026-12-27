@@ -18,6 +18,7 @@ import {
 const countQuestions = (count) => formatRuCount(count, ['вопрос', 'вопроса', 'вопросов']);
 const countCategories = (count) => formatRuCount(count, ['категория', 'категории', 'категорий']);
 const FieldError = ({ id, children }) => <p id={id} className="text-sm text-destructive">{children}</p>;
+const lineHint = 'По одному вопросу на строке';
 
 const DraftFields = ({ draft, onChange, id, invalidCategories, generalHint, generalInvalid }) => {
   const [focusId, setFocusId] = useState(null);
@@ -57,7 +58,7 @@ const DraftFields = ({ draft, onChange, id, invalidCategories, generalHint, gene
           value={draft.questionText}
           onChange={(event) => onChange({ ...draft, questionText: event.target.value })}
         />
-        {generalHint && <p id={`${id}-general-hint`} className="text-xs text-muted-foreground">По одному вопросу на строке</p>}
+        {generalHint && <p id={`${id}-general-hint`} className="text-xs text-muted-foreground">{lineHint}</p>}
         {generalInvalid && <FieldError id={`${id}-general-error`}>Добавьте хотя бы один вопрос.</FieldError>}
       </div>
 
@@ -99,13 +100,14 @@ const DraftFields = ({ draft, onChange, id, invalidCategories, generalHint, gene
             <Textarea
               aria-label={`Вопросы категории ${index + 1}`}
               aria-invalid={questionsInvalid || undefined}
-              aria-describedby={questionsInvalid ? `${fieldId}-questions-error` : generalHint ? `${id}-general-hint` : undefined}
+              aria-describedby={questionsInvalid ? `${fieldId}-questions-error` : generalHint ? `${fieldId}-questions-hint` : undefined}
               rows={3}
               className="resize-y"
-              placeholder="Вопросы категории"
+              placeholder={generalHint ? 'Каждый вопрос с новой строки' : 'Вопросы категории'}
               value={category.questionText}
               onChange={(event) => changeCategory(category.id, 'questionText', event.target.value)}
             />
+            {generalHint && <p id={`${fieldId}-questions-hint`} className="text-xs text-muted-foreground">{lineHint}</p>}
             {questionsInvalid && <FieldError id={`${fieldId}-questions-error`}>Добавьте вопрос в эту категорию или уберите её.</FieldError>}
           </fieldset>
         );

@@ -18,6 +18,19 @@ export const canDeleteQuestion = (questionSet) => (
   questionSet.subcategories.reduce((count, item) => count + item.questions.length, 0) > 1
 );
 
+// Equal cards can reference copies with different category and question IDs.
+export const editCopies = (record, target, values) => {
+  const categoryIndex = record.question_set.subcategories.findIndex(({ id }) => id === target.subcategoryId);
+  return [record, ...(record.copies || [])].map((copy) => {
+    const item = copy.question_set;
+    const operation = { ...target, setId: item.id, subcategoryId: item.subcategories[categoryIndex]?.id };
+    const [updated] = values
+      ? updateQuestionSetItem([item], operation, values)
+      : deleteQuestionSetItem([item], operation);
+    return { copy, updated };
+  });
+};
+
 export const updateQuestionSetItem = (questionSets, editor, values) => {
   const sets = normalizeQuestionSets(questionSets);
 

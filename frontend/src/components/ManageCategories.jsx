@@ -11,7 +11,7 @@ import QuestionSetCreateDialog from './QuestionSetCreateDialog';
 import { Layers3, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatRuCount, getSetStats, normalizeQuestionSet, normalizeQuestionSets } from '../utils/questionSets';
-import { canDeleteCategory, canDeleteQuestion, deleteQuestionSetItem, updateQuestionSetItem } from '../utils/questionSetEditor';
+import { canDeleteCategory, canDeleteQuestion, editCopies } from '../utils/questionSetEditor';
 
 const IconAction = ({ label, icon: Icon, onClick, destructive = false, disabled = false }) => (
   <Button
@@ -71,12 +71,6 @@ export const ManageCategories = ({
       setSaving(false);
     }
   };
-  const edit = (updated, key) => {
-    const record = records.get(key);
-    const questionSet = updated.find(({ id }) => id === key);
-    return onUpdate(record, { ...questionSet, id: record.question_set.id });
-  };
-
   const openItemEditor = (type, setId, subcategory = null, questionIndex = null) => {
     const questionSet = questionSets.find((item) => item.id === setId);
     const question = questionIndex === null ? '' : subcategory?.questions[questionIndex] || '';
@@ -99,10 +93,10 @@ export const ManageCategories = ({
 
     setSaving(true);
     try {
-      await edit(updateQuestionSetItem(questionSets, itemEditor, {
+      await onUpdate(editCopies(records.get(itemEditor.setId), itemEditor, {
         name: itemName,
         question: itemQuestion,
-      }), itemEditor.setId);
+      }));
       setItemEditor(null);
     } catch (error) {
       toast.error(error.message || 'Не удалось сохранить изменения');
@@ -127,6 +121,9 @@ export const ManageCategories = ({
   const deleteDescription = () => {
     if (deleteTarget?.type === 'set') {
       const record = records.get(deleteTarget.setId);
+      if (record?.copies?.length) {
+        return `Все одинаковые копии набора «${deleteTarget.setLabel}» будут удалены из библиотеки и связанных разговоров. История сохранится.`;
+      }
       return record?.kind === 'legacy'
         ? `Эта версия набора «${deleteTarget.setLabel}» будет удалена из ${countLabel(record.group_ids.length, ['разговора', 'разговоров', 'разговоров'])}. История сохранится.`
         : `Набор «${deleteTarget.setLabel}» исчезнет из твоей библиотеки и всех разговоров, где подключён. История сохранится.`;
@@ -151,7 +148,7 @@ export const ManageCategories = ({
       if (deleteTarget.type === 'set') {
         await onDeleteSet(records.get(deleteTarget.setId));
       } else {
-        await edit(deleteQuestionSetItem(questionSets, deleteTarget), deleteTarget.setId);
+        await onUpdate(editCopies(records.get(deleteTarget.setId), deleteTarget));
       }
       setDeleteTarget(null);
     } catch (error) {

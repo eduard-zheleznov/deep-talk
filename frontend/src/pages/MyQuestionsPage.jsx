@@ -41,30 +41,29 @@ export const MyQuestionsPage = () => {
     }));
   };
 
-  const updateSet = async (record, questionSet) => {
+  const changeCopies = async (copies, operation) => {
+    let changed = 0;
     try {
-      const updated = await api.updateLibraryQuestionSet(record, questionSet);
-      if (record.kind === 'legacy') await refresh();
-      else setLibrary((current) => ({
-        ...current,
-        sets: current.sets.map((entry) => entry.key === record.key ? { ...entry, question_set: updated.question_set } : entry),
-      }));
-      toast.success('Изменения сохранены');
+      for (const copy of copies) {
+        await operation(copy);
+        changed += 1;
+      }
     } catch (error) {
-      if (error.status === 409) await refresh();
+      if (changed || error.status === 409 || error.status === 404) await refresh();
+      if (changed) throw new Error(`Обработано копий: ${changed} из ${copies.length}. Проверьте обновлённый список.`);
       throw error;
     }
+    await refresh();
+  };
+
+  const updateSet = async (edits) => {
+    await changeCopies(edits, ({ copy, updated }) => api.updateLibraryQuestionSet(copy, updated));
+    toast.success('Изменения сохранены');
   };
 
   const deleteSet = async (record) => {
-    try {
-      await api.deleteLibraryQuestionSet(record);
-      setLibrary((current) => ({ ...current, sets: current.sets.filter(({ key }) => key !== record.key) }));
-      toast.success('Набор удалён');
-    } catch (error) {
-      if (error.status === 409) await refresh();
-      throw error;
-    }
+    await changeCopies([record, ...(record.copies || [])], (copy) => api.deleteLibraryQuestionSet(copy));
+    toast.success('Набор удалён');
   };
 
   const attachSet = async (key, groups) => {

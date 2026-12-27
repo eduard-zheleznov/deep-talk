@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 LIBRARY_ID = re.compile(r"library_[0-9a-f]{32}$")
 PRESET_IDS = ("set_base_1", "set_for_parents")
+BASE_SET_IDS = frozenset((PRESET_IDS[0], "set_default"))
 
 
 def preset_library_id(user_id: str, preset_id: str) -> str:
@@ -45,6 +46,34 @@ def catalog_content(item: dict) -> dict:
 def legacy_identity(item: dict) -> str:
     encoded = json.dumps(catalog_content(item), sort_keys=True, ensure_ascii=False).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def is_base_preset(item: dict, base: dict) -> bool:
+    if item.get("id") not in BASE_SET_IDS or not item.get("subcategories"):
+        return False
+    # The original name and stable question IDs must match, not just the number of questions.
+    return catalog_content({**item, "id": base["id"]}) == catalog_content(base)
+
+
+def visible_identity(item: dict) -> tuple:
+    return (item["name"].strip(), tuple(
+        (category["name"].strip(), tuple(question.strip() for question in category["questions"]))
+        for category in item["subcategories"]
+    ))
+
+
+def unique_library_rows(rows: list) -> list:
+    by_content = {}
+    for row in rows:
+        identity = visible_identity(row["question_set"])
+        if identity not in by_content:
+            by_content[identity] = {**row, "group_ids": list(dict.fromkeys(row["group_ids"]))}
+            continue
+        first = by_content[identity]
+        first["group_ids"] = list(dict.fromkeys(first["group_ids"] + row["group_ids"]))
+        # Keep original keys for explicit edits and deletion, without rewriting stored sets.
+        first.setdefault("copies", []).append(row)
+    return list(by_content.values())
 
 
 def legacy_sets(categories: list) -> list:

@@ -2,6 +2,7 @@ import {
   canDeleteCategory,
   canDeleteQuestion,
   deleteQuestionSetItem,
+  editCopies,
   getStableQuestionIds,
   updateQuestionSetItem,
 } from './questionSetEditor';
@@ -30,6 +31,21 @@ const makeSets = () => ([{
 }]);
 
 describe('question set editor operations', () => {
+  test('edits duplicate copies by position while retaining original identifiers', () => {
+    const [primary] = makeSets();
+    const duplicate = {
+      ...primary,
+      id: 'other',
+      subcategories: primary.subcategories.map((category) => ({ ...category, id: 'other-' + category.id })),
+    };
+    const record = { question_set: primary, copies: [{ question_set: duplicate }] };
+    const edits = editCopies(record, { type: 'question-edit', subcategoryId: 'cat-one', questionIndex: 1 }, { question: 'Редакция?' });
+    expect(edits.map(({ updated }) => updated.subcategories[0].questions[1])).toEqual(['Редакция?', 'Редакция?']);
+    expect(edits.map(({ updated }) => updated.subcategories[0].id)).toEqual(['cat-one', 'other-cat-one']);
+    const removed = editCopies(record, { type: 'question', subcategoryId: 'cat-one', questionIndex: 0 });
+    expect(removed[1].updated.subcategories[0].questionIds).toEqual(['other-cat-one_1', 'other-cat-one_2']);
+  });
+
   test('renames a category without changing its stable question identities', () => {
     const [before] = makeSets();
     const beforeIds = getStableQuestionIds(before.subcategories[0]);
