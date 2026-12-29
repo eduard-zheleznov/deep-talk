@@ -10,8 +10,8 @@ import { Textarea } from './ui/textarea';
 import QuestionSetCreateDialog from './QuestionSetCreateDialog';
 import { Layers3, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatRuCount, getSetStats, normalizeQuestionSet, normalizeQuestionSets } from '../utils/questionSets';
-import { canDeleteCategory, canDeleteQuestion, editCopies } from '../utils/questionSetEditor';
+import { DEFAULT_SUBCATEGORY_NAME, formatRuCount, getSetStats, normalizeQuestionSets } from '../utils/questionSets';
+import { canDeleteCategory, canDeleteQuestion, editCopies, questionDestination } from '../utils/questionSetEditor';
 
 const IconAction = ({ label, icon: Icon, onClick, destructive = false, disabled = false }) => (
   <Button
@@ -47,6 +47,7 @@ export const ManageCategories = ({
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [itemName, setItemName] = useState('');
   const [itemQuestion, setItemQuestion] = useState('');
+  const [destination, setDestination] = useState('general');
   const [saving, setSaving] = useState(false);
   const createButton = useRef(null);
   const records = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries]);
@@ -72,16 +73,18 @@ export const ManageCategories = ({
     }
   };
   const openItemEditor = (type, setId, subcategory = null, questionIndex = null) => {
+    const general = !subcategory || subcategory.name.toLowerCase() === DEFAULT_SUBCATEGORY_NAME.toLowerCase();
+    setDestination(general ? 'general' : `category:${subcategory.id}`);
     const questionSet = questionSets.find((item) => item.id === setId);
     const question = questionIndex === null ? '' : subcategory?.questions[questionIndex] || '';
     setItemEditor({ type, setId, subcategoryId: subcategory?.id, questionIndex, setLabel: questionSet?.name || '' });
-    setItemName(type === 'set' ? questionSet?.name || '' : subcategory?.name || '');
+    setItemName(type === 'set' ? questionSet?.name || '' : type === 'category-edit' ? subcategory.name : '');
     setItemQuestion(question);
   };
 
   const saveItem = async () => {
-    const needsName = itemEditor?.type === 'set' || itemEditor?.type === 'category-add' || itemEditor?.type === 'category-edit';
-    const needsQuestion = itemEditor?.type === 'category-add' || itemEditor?.type === 'question-add' || itemEditor?.type === 'question-edit';
+    const needsName = itemEditor?.type === 'set' || itemEditor?.type === 'category-edit' || (chooseDestination && destination === 'new');
+    const needsQuestion = itemEditor?.type === 'question-add' || itemEditor?.type === 'question-edit';
     if (needsName && !itemName.trim()) {
       toast.error('Введите название');
       return;
@@ -93,8 +96,9 @@ export const ManageCategories = ({
 
     setSaving(true);
     try {
-      await onUpdate(editCopies(records.get(itemEditor.setId), itemEditor, {
-        name: itemName,
+      const target = chooseDestination ? questionDestination(editedSet, destination, itemName) : itemEditor;
+      await onUpdate(editCopies(records.get(itemEditor.setId), target, {
+        name: target.name ?? itemName,
         question: itemQuestion,
       }));
       setItemEditor(null);
@@ -160,12 +164,13 @@ export const ManageCategories = ({
 
   const titleForEditor = () => ({
     set: 'Переименовать набор',
-    'category-add': 'Добавить категорию',
     'category-edit': 'Изменить категорию',
     'question-add': 'Добавить вопрос',
     'question-edit': 'Изменить вопрос',
   }[itemEditor?.type] || 'Изменить');
   const attachmentRecord = records.get(attachment?.key);
+  const editedSet = questionSets.find(({ id }) => id === itemEditor?.setId);
+  const chooseDestination = itemEditor?.type === 'question-add';
   const original = attachmentRecord?.group_ids || [];
   const added = attachedTo.filter((id) => !original.includes(id));
   const removed = original.filter((id) => !attachedTo.includes(id));
@@ -232,7 +237,7 @@ export const ManageCategories = ({
                           </AccordionTrigger>
                           <div className="flex items-center justify-end gap-1 border-t border-border/60 py-1 sm:border-0">
                             <IconAction label={`Переименовать набор «${questionSet.name}»`} icon={Pencil} onClick={() => openItemEditor('set', questionSet.id)} />
-                            <IconAction label={`Добавить категорию в набор «${questionSet.name}»`} icon={Plus} onClick={() => openItemEditor('category-add', questionSet.id)} />
+                            <IconAction label={`Добавить вопрос в набор «${questionSet.name}»`} icon={Plus} onClick={() => openItemEditor('question-add', questionSet.id)} />
                             {record.kind === 'personal' && groups.length > 0 && (
                               <IconAction label={`Изменить связи набора «${questionSet.name}» с разговорами`} icon={Link2} onClick={() => startAttachment(questionSet.id)} />
                             )}
@@ -340,16 +345,11 @@ export const ManageCategories = ({
                 {groups.map((group) => {
                   const connected = attachedTo.includes(group.id);
                   return (
-                    <div key={group.id} className="flex items-center gap-3 rounded-md px-2 hover:bg-muted">
-                      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
-                        <Checkbox checked={connected} disabled={saving}
-                          onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
-                        <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
-                      </label>
-                      {connected !== original.includes(group.id) && (
-                        <span className="shrink-0 text-xs text-muted-foreground">{connected ? 'Подключено' : 'Отключено'}</span>
-                      )}
-                    </div>
+                    <label key={group.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted">
+                      <Checkbox checked={connected} disabled={saving}
+                        onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
+                      <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
+                    </label>
                   );
                 })}
               </div>
@@ -364,7 +364,7 @@ export const ManageCategories = ({
       </Dialog>
 
       <Dialog open={!!itemEditor} onOpenChange={(isOpen) => { if (!isOpen) setItemEditor(null); }}>
-        <DialogContent aria-describedby={undefined} className="max-w-lg">
+        <DialogContent aria-describedby={undefined} className="max-h-[90dvh] max-w-lg overflow-y-auto">
           <button type="button" onClick={() => setItemEditor(null)} className="absolute right-3 top-3 z-50 rounded-full bg-muted p-2 opacity-80 hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2" aria-label="Закрыть редактирование" title="Закрыть">
             <X className="h-4 w-4" />
           </button>
@@ -372,24 +372,31 @@ export const ManageCategories = ({
             <DialogTitle>{titleForEditor()}</DialogTitle>
           </DialogHeader>
 
-          {(itemEditor?.type === 'set' || itemEditor?.type.startsWith('category-')) && (
+          {chooseDestination && (
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="questionDestination">Категория</Label>
+              <select id="questionDestination" value={destination} onChange={(event) => setDestination(event.target.value)}
+                className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <option value="general">Без категории</option>
+                {editedSet?.subcategories.filter(({ name }) => name.toLowerCase() !== DEFAULT_SUBCATEGORY_NAME.toLowerCase()).map((category) => (
+                  <option key={category.id} value={`category:${category.id}`}>{category.name}</option>
+                ))}
+                <option value="new">Новая категория</option>
+              </select>
+            </div>
+          )}
+
+          {(itemEditor?.type === 'set' || itemEditor?.type === 'category-edit' || (chooseDestination && destination === 'new')) && (
             <div className="space-y-2">
               <Label htmlFor="itemName">{itemEditor?.type === 'set' ? 'Название набора' : 'Название категории'}</Label>
               <Input id="itemName" value={itemName} onChange={(event) => setItemName(event.target.value)} autoFocus maxLength={120} />
             </div>
           )}
 
-          {itemEditor?.type === 'category-add' && (
-            <div className="space-y-2">
-              <Label htmlFor="firstQuestion">Первый вопрос в категории</Label>
-              <Textarea id="firstQuestion" value={itemQuestion} onChange={(event) => setItemQuestion(event.target.value)} rows={3} className="resize-y" autoFocus />
-            </div>
-          )}
-
           {(itemEditor?.type === 'question-add' || itemEditor?.type === 'question-edit') && (
             <div className="space-y-2">
               <Label htmlFor="itemQuestion">Текст вопроса</Label>
-              <Textarea id="itemQuestion" value={itemQuestion} onChange={(event) => setItemQuestion(event.target.value)} rows={4} className="resize-y" autoFocus />
+              <Textarea id="itemQuestion" value={itemQuestion} onChange={(event) => setItemQuestion(event.target.value)} rows={4} maxLength={2000} className="resize-y" autoFocus={!chooseDestination} />
             </div>
           )}
 

@@ -1,5 +1,6 @@
 import {
   createQuestionEntityId,
+  DEFAULT_SUBCATEGORY_NAME,
   getQuestionId,
   normalizeQuestionSets,
 } from './questionSets';
@@ -17,6 +18,24 @@ export const canDeleteCategory = (questionSet) => questionSet.subcategories.leng
 export const canDeleteQuestion = (questionSet) => (
   questionSet.subcategories.reduce((count, item) => count + item.questions.length, 0) > 1
 );
+
+const categoryName = (name) => name.trim().toLowerCase();
+
+export const questionDestination = (set, selection, name) => {
+  if (selection.startsWith('category:')) {
+    const subcategoryId = selection.slice('category:'.length);
+    if (!set.subcategories.some((category) => category.id === subcategoryId)) {
+      throw new Error('Категория изменилась. Откройте набор заново.');
+    }
+    return { type: 'question-add', subcategoryId };
+  }
+  const title = selection === 'general' ? DEFAULT_SUBCATEGORY_NAME : name.trim();
+  if (!title) throw new Error('Введите название категории');
+  const existing = set.subcategories.find((category) => categoryName(category.name) === categoryName(title));
+  if (existing && selection === 'general') return { type: 'question-add', subcategoryId: existing.id };
+  if (existing) throw new Error('Такая категория уже есть. Выберите её в списке.');
+  return { type: 'category-add', name: title };
+};
 
 // Equal cards can reference copies with different category and question IDs.
 export const editCopies = (record, target, values) => {

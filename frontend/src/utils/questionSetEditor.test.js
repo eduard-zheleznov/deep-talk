@@ -4,6 +4,7 @@ import {
   deleteQuestionSetItem,
   editCopies,
   getStableQuestionIds,
+  questionDestination,
   updateQuestionSetItem,
 } from './questionSetEditor';
 
@@ -31,6 +32,32 @@ const makeSets = () => ([{
 }]);
 
 describe('question set editor operations', () => {
+  test('uncategorized questions share one section without changing existing question IDs', () => {
+    const [set] = makeSets();
+    const add = (item, question) => {
+      const target = questionDestination(item, 'general', '');
+      return editCopies({ question_set: item }, target, { name: target.name, question })[0].updated;
+    };
+    const first = add(set, 'Первый общий?');
+    const second = add(first, 'Второй общий?');
+    expect(second.subcategories).toHaveLength(3);
+    expect(second.subcategories[2].name).toBe('Общие вопросы');
+    expect(second.subcategories[2].questions).toEqual(['Первый общий?', 'Второй общий?']);
+    expect(second.subcategories[2].questionIds[0]).toEqual(first.subcategories[2].questionIds[0]);
+    expect(second.subcategories[0]).toEqual(set.subcategories[0]);
+  });
+
+  test('the set plus can target an existing or a new category, but not duplicate its name', () => {
+    const [set] = makeSets();
+    const existing = questionDestination(set, 'category:cat-two', '');
+    expect(editCopies({ question_set: set }, existing, { question: 'Ещё?' })[0].updated.subcategories[1].questions)
+      .toEqual(['Четвёртый?', 'Ещё?']);
+    const created = questionDestination(set, 'new', '  Планы  ');
+    expect(editCopies({ question_set: set }, created, { question: 'Когда?', name: created.name })[0].updated.subcategories[2])
+      .toMatchObject({ name: 'Планы', questions: ['Когда?'] });
+    expect(() => questionDestination(set, 'new', ' КАТЕГОРИЯ один ')).toThrow('Такая категория уже есть');
+    expect(() => questionDestination(set, 'category:missing', '')).toThrow('Категория изменилась');
+  });
   test('edits duplicate copies by position while retaining original identifiers', () => {
     const [primary] = makeSets();
     const duplicate = {
