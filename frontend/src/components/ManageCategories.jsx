@@ -340,14 +340,16 @@ export const ManageCategories = ({
                 {groups.map((group) => {
                   const connected = attachedTo.includes(group.id);
                   return (
-                    <label key={group.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted">
-                      <Checkbox checked={connected} disabled={saving}
-                        onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
-                      <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
+                    <div key={group.id} className="flex items-center gap-3 rounded-md px-2 hover:bg-muted">
+                      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
+                        <Checkbox checked={connected} disabled={saving}
+                          onCheckedChange={(checked) => setAttachedTo((ids) => checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
+                        <span className="min-w-0 flex-1 break-words text-sm">{group.name}{group.is_archived ? ' (архив)' : ''}</span>
+                      </label>
                       {connected !== original.includes(group.id) && (
-                        <span className="shrink-0 text-xs text-muted-foreground">{connected ? 'Подключить' : 'Отключить'}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{connected ? 'Подключено' : 'Отключено'}</span>
                       )}
-                    </label>
+                    </div>
                   );
                 })}
               </div>
