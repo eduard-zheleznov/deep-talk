@@ -7,6 +7,8 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
+import { AvatarCropper, AvatarPicker, useAvatarPicker } from '../components/AvatarCropper';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -27,6 +29,8 @@ const ProfilePage = () => {
     about_me: user?.about_me || '',
   });
   const [loading, setLoading] = useState(false);
+  const picker = useAvatarPicker();
+  const [avatar, setAvatar] = useState(user?.avatar_url || null);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -38,6 +42,7 @@ const ProfilePage = () => {
 
     try {
       const dataToUpdate = { ...formData };
+      if (avatar !== (user?.avatar_url || null)) dataToUpdate.avatar_url = avatar;
       if (dataToUpdate.age === '') {
         dataToUpdate.age = null;
       } else if (dataToUpdate.age) {
@@ -78,6 +83,7 @@ const ProfilePage = () => {
       <main className="container mx-auto px-4 py-5 sm:py-8 max-w-2xl">
         <div className="bg-card rounded-xl shadow-lg p-5 sm:p-6 border border-border/50">
           <form onSubmit={handleSubmit} className="space-y-4">
+            <AvatarPicker avatar={avatar} picker={picker} disabled={loading} onRemove={() => setAvatar(null)} />
             <div className="space-y-2">
               <Label htmlFor="name">Имя</Label>
               <Input
@@ -230,7 +236,7 @@ const ProfilePage = () => {
             </div>
 
             <div className="pt-4">
-              <Button type="submit" className="w-full h-12" disabled={loading}>
+              <Button type="submit" className="w-full h-12" disabled={loading || picker.reading}>
                 {loading ? 'Сохранение...' : 'Сохранить изменения'}
               </Button>
             </div>
@@ -238,6 +244,16 @@ const ProfilePage = () => {
         </div>
       </main>
       <BottomNav />
+      {picker.photo && (
+        <Dialog open onOpenChange={(open) => { if (!open) picker.setPhoto(null); }}>
+          <DialogContent className="grid-cols-1 max-h-[92dvh] max-w-md overflow-y-auto p-4 sm:p-6">
+            <DialogTitle>Фото для аватара</DialogTitle>
+            <DialogDescription className="sr-only">Выбор фрагмента фото</DialogDescription>
+            <AvatarCropper photo={picker.photo} onCancel={() => picker.setPhoto(null)}
+              onApply={(value) => { setAvatar(value); picker.setPhoto(null); }} />
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 };

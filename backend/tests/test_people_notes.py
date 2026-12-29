@@ -118,6 +118,17 @@ def test_contact_settings_are_optional_and_bounded():
             PersonSettingsUpdate(avatar=invalid)
 
 
+def test_profile_avatar_is_optional_and_uses_the_same_validation():
+    from models import UserUpdate
+    from pydantic import ValidationError
+
+    assert UserUpdate(name="Имя").model_dump(exclude_unset=True) == {"name": "Имя"}
+    assert UserUpdate(avatar_url=None).model_dump(exclude_unset=True) == {"avatar_url": None}
+    for invalid in ["https://example.org/1.jpg", "data:image/svg+xml;base64,abc", "data:image/jpeg;base64,abcd"]:
+        with pytest.raises(ValidationError):
+            UserUpdate(avatar_url=invalid)
+
+
 def test_topics_are_trimmed_deduplicated_and_blank_items_removed():
     assert server.normalize_topics(["  Планы  ", "", "Планы", "Здоровье"]) == ["Планы", "Здоровье"]
 

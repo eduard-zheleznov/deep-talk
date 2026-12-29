@@ -272,10 +272,12 @@ class ApiClient {
   }
 
   async updateProfile(profileData) {
-    return this.request('/api/profile', {
+    const updated = await this.request('/api/profile', {
       method: 'PUT',
       body: JSON.stringify(profileData),
     });
+    this.writeCache('/api/profile', updated);
+    return updated;
   }
 
   // Private people notes

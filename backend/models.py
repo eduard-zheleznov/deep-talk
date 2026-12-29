@@ -1,5 +1,5 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-from typing import Optional, List, Dict, Any, Literal
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, model_validator
+from typing import Annotated, Optional, List, Dict, Any, Literal
 from base64 import b64decode
 from binascii import Error as Base64Error
 from datetime import datetime
@@ -13,6 +13,19 @@ class QuestionStatus(str, Enum):
 class GroupRole(str, Enum):
     HOST = "host"
     PARTICIPANT = "participant"
+
+def validate_avatar(value: str) -> str:
+    try:
+        data = b64decode(value.split(",", 1)[1], validate=True)
+    except Base64Error as error:
+        raise ValueError("Некорректное изображение") from error
+    if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+        raise ValueError("Некорректное изображение")
+    return value
+
+
+Avatar = Annotated[str, Field(max_length=65536, pattern=r"^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$"), AfterValidator(validate_avatar)]
+
 
 # User Models
 class UserBase(BaseModel):
@@ -53,6 +66,7 @@ class UserResponse(UserBase):
     photos: List[str] = []
 
 class UserUpdate(BaseModel):
+    avatar_url: Optional[Avatar] = None
     name: Optional[str] = None
     age: Optional[int] = None
     gender: Optional[str] = None
@@ -141,20 +155,7 @@ class PersonSettingsUpdate(BaseModel):
     discussion_topics: Optional[List[str]] = Field(default=None, max_length=100)
     template_sections: Optional[List[PersonTemplateSection]] = Field(default=None, max_length=30)
     contact_interval: Optional[ContactInterval] = None
-    avatar: Optional[str] = Field(default=None, max_length=65536, pattern=r"^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$")
-
-    @field_validator("avatar")
-    @classmethod
-    def validate_avatar(cls, value):
-        if value is None:
-            return None
-        try:
-            data = b64decode(value.split(",", 1)[1], validate=True)
-        except Base64Error as error:
-            raise ValueError("Некорректное изображение") from error
-        if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
-            raise ValueError("Некорректное изображение")
-        return value
+    avatar: Optional[Avatar] = None
 
 class PersonNotePoint(BaseModel):
     id: str = Field(min_length=1, max_length=64)
