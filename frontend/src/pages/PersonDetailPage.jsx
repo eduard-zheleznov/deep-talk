@@ -10,7 +10,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../components/ui/alert-dialog';
+import { PersonDeleteDialog } from '../components/PersonDeleteDialog';
 import { toast } from 'sonner';
 import { CARD_ID, cardTemplate, changeSection, isSummary, personCard } from '../utils/personCard';
 
@@ -281,20 +281,10 @@ const PersonDetailPage = () => {
   };
 
   const removePerson = async () => {
-    try {
-      await api.deletePerson(personId);
-      if (user?.id) {
-        try {
-          const prefix = `pro_people_note_draft_v1:${user.id}:${personId}:`;
-          Object.keys(localStorage).filter((key) => key.startsWith(prefix)).forEach((key) => localStorage.removeItem(key));
-          localStorage.removeItem(pendingEntryKey(user.id, personId));
-        } catch { /* Removing the server record is still authoritative. */ }
-      }
-      timers.current.forEach((timer) => window.clearTimeout(timer));
-      timers.current.clear();
-      navigate('/people', { replace: true });
-      toast.success('Человек и его заметки удалены');
-    } catch (error) { toast.error(error.message || 'Не удалось удалить человека'); }
+    await api.deletePerson(personId, user?.id);
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current.clear();
+    navigate('/people', { replace: true });
   };
 
   const addPoint = (section, text = '') => {
@@ -439,9 +429,7 @@ const PersonDetailPage = () => {
 
       {settingsOpen && <PersonContactDialog person={person} onSave={saveContact} onClose={() => setSettingsOpen(false)} />}
 
-      <AlertDialog open={deletePersonOpen} onOpenChange={setDeletePersonOpen}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить {person.name}?</AlertDialogTitle><AlertDialogDescription>Все темы и записи этого человека будут удалены без возможности восстановления.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={(event) => { event.preventDefault(); removePerson(); }}>Удалить человека</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
+      {deletePersonOpen && <PersonDeleteDialog person={person} onDelete={removePerson} onClose={() => setDeletePersonOpen(false)} />}
     </div>
   );
 };

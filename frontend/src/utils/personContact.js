@@ -31,7 +31,7 @@ export function contactStatus(lastPoint, interval, today = new Date()) {
   return { color, due };
 }
 
-export async function avatarThumbnail(file) {
+export async function loadAvatarPhoto(file) {
   if (file.size > 20 * 1024 * 1024) throw new Error('Выберите фото до 20 МБ');
   if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') throw new Error('Выберите фотографию');
   const url = URL.createObjectURL(file);
@@ -39,21 +39,26 @@ export async function avatarThumbnail(file) {
     const photo = new Image();
     photo.src = url;
     await photo.decode();
-    const size = Math.min(photo.naturalWidth, photo.naturalHeight);
-    if (!size) throw new Error();
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 160;
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, 160, 160);
-    context.drawImage(photo, (photo.naturalWidth - size) / 2, (photo.naturalHeight - size) / 2,
-      size, size, 0, 0, 160, 160);
-    const result = canvas.toDataURL('image/jpeg', 0.82);
-    if (!result.startsWith('data:image/jpeg;base64,') || result.length > 65536) throw new Error();
-    return result;
+    if (!photo.naturalWidth || !photo.naturalHeight) throw new Error();
+    return photo;
   } catch {
-    throw new Error('Не удалось открыть фото. Выберите другое изображение.');
-  } finally {
     URL.revokeObjectURL(url);
+    throw new Error('Не удалось открыть фото. Выберите другое изображение.');
   }
+}
+
+export function avatarThumbnail(photo, area) {
+  const { x, y, width, height } = area;
+  if (width <= 0 || height <= 0) throw new Error('Выберите область на фото');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 160;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, 160, 160);
+  context.drawImage(photo, x, y, width, height, 0, 0, 160, 160);
+  const result = canvas.toDataURL('image/jpeg', 0.82);
+  if (!result.startsWith('data:image/jpeg;base64,') || result.length > 65536) {
+    throw new Error('Не удалось обработать фото. Выберите другое изображение.');
+  }
+  return result;
 }

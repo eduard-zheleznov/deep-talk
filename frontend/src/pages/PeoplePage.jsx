@@ -9,6 +9,9 @@ import { Input } from '../components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { toast } from 'sonner';
 import { PersonContactDialog } from '../components/PersonContactDialog';
+import { PersonDeleteDialog } from '../components/PersonDeleteDialog';
+import { PersonSwipeRow } from '../components/PersonSwipeRow';
+import { useAuth } from '../contexts/AuthContext';
 import { contactStatus } from '../utils/personContact';
 
 const colors = {
@@ -28,6 +31,7 @@ const formatDate = (value) => {
 
 const PeoplePage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [people, setPeople] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -35,6 +39,8 @@ const PeoplePage = () => {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [revealed, setRevealed] = useState(null);
   const [today, setToday] = useState(() => new Date());
 
   useEffect(() => {
@@ -65,6 +71,11 @@ const PeoplePage = () => {
     toast.success('Настройки сохранены');
   };
 
+  const deletePerson = async () => {
+    await api.deletePerson(deleting.id, user?.id);
+    setPeople((items) => items.filter(({ id }) => id !== deleting.id));
+  };
+
   const createPerson = async (event) => {
     event.preventDefault();
     if (!name.trim()) return;
@@ -84,19 +95,17 @@ const PeoplePage = () => {
 
   return (
     <div className="min-h-screen bg-muted/25 pb-24">
-      <AppHeader onTitleClick={() => navigate('/groups')} />
-      <main className="mx-auto max-w-2xl px-4 py-6">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Люди</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Личные заметки о важных разговорах</p>
-          </div>
+      <div className="sticky top-0 z-30 bg-background">
+        <AppHeader onTitleClick={() => navigate('/groups')} />
+        <div className="flex justify-center py-2">
+          <h1 className="sr-only">Люди</h1>
           <Button type="button" onClick={() => setCreateOpen(true)} className="h-11 shrink-0 rounded-xl px-4">
             <Plus className="mr-2 h-4 w-4" />Добавить
           </Button>
         </div>
-
-        <section className="mt-5" aria-label="Список людей" aria-live="polite">
+      </div>
+      <main className="mx-auto max-w-2xl px-4 pt-2">
+        <section aria-label="Список людей" aria-live="polite">
           {loading ? (
             <div className="py-16 text-center text-sm text-muted-foreground">Загрузка…</div>
           ) : loadError ? (
@@ -116,7 +125,10 @@ const PeoplePage = () => {
                 const { color, due } = contactStatus(person.last_point_at, person.contact_interval, today);
                 const title = `Настройки человека: ${person.name}${due ? `. ${statuses[color]} · ${due.toLocaleDateString('ru-RU')}` : ''}`;
                 return (
-                  <div key={person.id} className="flex items-center pl-4 transition-colors hover:bg-muted/40">
+                  <PersonSwipeRow key={person.id} name={person.name}
+                    direction={revealed?.id === person.id ? revealed.direction : 0}
+                    onReveal={(direction) => setRevealed(direction ? { id: person.id, direction } : null)}
+                    onSettings={() => setEditing(person)} onDelete={() => setDeleting(person)}>
                     <button type="button" aria-label={title} title={title} onClick={() => setEditing(person)}
                       className={`grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${colors[color]}`}>
                       {person.avatar ? <img src={person.avatar} alt="" className="h-full w-full object-cover" /> : <UserRound className="h-5 w-5" />}
@@ -133,7 +145,7 @@ const PeoplePage = () => {
                       </span>
                       <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
                     </button>
-                  </div>
+                  </PersonSwipeRow>
                 );
               })}
             </div>
@@ -142,7 +154,9 @@ const PeoplePage = () => {
       </main>
       <BottomNav />
 
-      {editing && <PersonContactDialog person={editing} onSave={saveContact} onClose={() => setEditing(null)} />}
+      {editing && <PersonContactDialog person={editing} onSave={saveContact} onClose={() => setEditing(null)}
+        onOpenCard={() => navigate(`/people/${editing.id}`)} />}
+      {deleting && <PersonDeleteDialog person={deleting} onClose={() => setDeleting(null)} onDelete={deletePerson} />}
       <Dialog open={createOpen} onOpenChange={(open) => { if (!saving) setCreateOpen(open); }}>
         <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-md overflow-y-auto top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
           <DialogHeader>

@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
-import { Camera, UserRound, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, ChevronRight, UserRound, Trash2, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
-import { avatarThumbnail, contactStatus, intervals, limits } from '../utils/personContact';
+import { contactStatus, intervals, limits, loadAvatarPhoto } from '../utils/personContact';
+import { AvatarCropper } from './AvatarCropper';
 
 const units = { days: 'Дни', weeks: 'Недели', months: 'Месяцы', years: 'Годы' };
 const fieldStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
@@ -13,16 +14,25 @@ const presetFor = (value) => {
   return index === -1 ? 'custom' : String(index);
 };
 
-export function PersonContactDialog({ person, onSave, onClose }) {
+export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
   const [name, setName] = useState(person.name);
   const [preset, setPreset] = useState(presetFor(person.contact_interval));
   const [amount, setAmount] = useState(String(person.contact_interval?.amount || 1));
   const [unit, setUnit] = useState(person.contact_interval?.unit || 'days');
   const [avatar, setAvatar] = useState(person.avatar || null);
+  const [photo, setPhoto] = useState(null);
   const [saving, setSaving] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
   const picker = useRef(null);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useEffect(() => {
+    if (photo) return () => URL.revokeObjectURL(photo.src);
+  }, [photo]);
   const custom = preset === 'custom';
   const validInterval = !custom || (/^[1-9]\d*$/.test(amount) && Number(amount) <= limits[unit]);
   const selected = intervals[Number(preset)];
@@ -35,7 +45,8 @@ export function PersonContactDialog({ person, onSave, onClose }) {
   if (interval?.amount !== person.contact_interval?.amount || interval?.unit !== person.contact_interval?.unit) {
     changes.contact_interval = interval;
   }
-  const canSave = name.trim() && validInterval && !reading && !saving && Object.keys(changes).length > 0;
+  const changed = Object.keys(changes).length > 0;
+  const canSave = name.trim() && validInterval && !reading && !saving && changed;
 
   const choosePhoto = async (event) => {
     const file = event.target.files?.[0];
@@ -44,7 +55,9 @@ export function PersonContactDialog({ person, onSave, onClose }) {
     setReading(true);
     setError('');
     try {
-      setAvatar(await avatarThumbnail(file));
+      const loaded = await loadAvatarPhoto(file);
+      if (active.current) setPhoto(loaded);
+      else URL.revokeObjectURL(loaded.src);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -52,14 +65,19 @@ export function PersonContactDialog({ person, onSave, onClose }) {
     }
   };
 
-  const save = async (event) => {
-    event.preventDefault();
+  const save = async (openCard = false) => {
+    if (openCard && !changed) {
+      onClose();
+      onOpenCard();
+      return;
+    }
     if (!canSave) return;
     setSaving(true);
     setError('');
     try {
       await onSave(changes);
       onClose();
+      if (openCard) onOpenCard();
     } catch (err) {
       setError(err.message || 'Не удалось сохранить настройки');
     } finally {
@@ -67,18 +85,23 @@ export function PersonContactDialog({ person, onSave, onClose }) {
     }
   };
 
+  const close = () => {
+    if (photo) setPhoto(null);
+    else if (!saving) onClose();
+  };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="grid-cols-1 max-h-[calc(100dvh-1rem)] max-w-md overflow-y-auto p-4 sm:p-6 top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
         <DialogHeader className="relative min-h-9 justify-center">
-          <DialogTitle className="px-9 leading-snug sm:pl-0">Настройки человека</DialogTitle>
-          <DialogDescription className="sr-only">Имя, фото и частота общения</DialogDescription>
+          <DialogTitle className="px-9 leading-snug sm:pl-0">{photo ? 'Фото для аватара' : 'Настройки человека'}</DialogTitle>
+          <DialogDescription className="sr-only">{photo ? 'Выбор фрагмента фото' : 'Имя, фото и частота общения'}</DialogDescription>
           <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 !mt-0"
-            aria-label="Закрыть настройки человека" title="Закрыть" disabled={saving} onClick={onClose}>
+            aria-label={photo ? 'Закрыть кадрирование' : 'Закрыть настройки человека'} title="Закрыть" disabled={saving} onClick={close}>
             <X className="h-4 w-4" />
           </Button>
         </DialogHeader>
-        <form className="min-w-0 space-y-4" onSubmit={save}>
+        {photo ? <AvatarCropper photo={photo} onCancel={close} onApply={(value) => { setAvatar(value); setPhoto(null); }} /> : (
+        <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
           <div className="space-y-2">
             <label htmlFor="person-name" className="block text-sm font-semibold">Имя</label>
             <Input id="person-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120}
@@ -117,11 +140,19 @@ export function PersonContactDialog({ person, onSave, onClose }) {
             {validInterval && interval && !due && <p className="text-sm text-muted-foreground">Пока нет тезисов</p>}
           </div>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {onOpenCard && (
+            <Button type="button" variant="outline" className="h-auto min-h-11 w-full gap-2 whitespace-normal"
+              onClick={() => save(true)} disabled={saving || reading || (changed && !canSave)}>
+              {changed ? 'Сохранить и открыть тезисы' : 'Открыть тезисы'}
+              <ChevronRight className="h-4 w-4 shrink-0" />
+            </Button>
+          )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Отмена</Button>
             <Button type="submit" disabled={!canSave}>{saving ? 'Сохраняем…' : 'Сохранить'}</Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

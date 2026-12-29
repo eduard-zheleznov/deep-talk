@@ -301,8 +301,20 @@ class ApiClient {
     });
   }
 
-  async deletePerson(personId) {
-    return this.request(`/api/people/${encodeURIComponent(personId)}`, { method: 'DELETE' });
+  async deletePerson(personId, userId) {
+    const path = `/api/people/${encodeURIComponent(personId)}`;
+    const result = await this.request(path, { method: 'DELETE' });
+    const people = this.readCache('/api/people');
+    if (Array.isArray(people)) this.writeCache('/api/people', people.filter((item) => item.id !== personId));
+    try {
+      localStorage.removeItem(this.getCacheKey(path));
+      if (userId) {
+        const prefix = `pro_people_note_draft_v1:${userId}:${personId}:`;
+        Object.keys(localStorage).filter((key) => key.startsWith(prefix)).forEach((key) => localStorage.removeItem(key));
+        localStorage.removeItem(`pro_people_pending_entries_v1:${userId}:${personId}`);
+      }
+    } catch { /* Deletion on the server has already succeeded. */ }
+    return result;
   }
 
   async createPersonEntry(personId, entryData = {}) {
