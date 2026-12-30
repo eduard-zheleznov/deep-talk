@@ -3,13 +3,14 @@ import { ChevronRight, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
-import { contactStatus, intervals, limits } from '../utils/personContact';
+import { contactStatus, intervals } from '../utils/personContact';
+import { ContactScheduleFields, initialSchedule, scheduleInterval } from './ContactScheduleFields';
 import { AvatarCropper, AvatarPicker, useAvatarPicker } from './AvatarCropper';
 
-const units = { days: 'Дни', weeks: 'Недели', months: 'Месяцы', years: 'Годы' };
 const fieldStyle = 'h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 const presetFor = (value) => {
   if (!value) return 'off';
+  if (value.schedule) return 'custom';
   const index = intervals.findIndex(([, amount, unit]) => amount === value.amount && unit === value.unit);
   return index === -1 ? 'custom' : String(index);
 };
@@ -17,23 +18,23 @@ const presetFor = (value) => {
 export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
   const [name, setName] = useState(person.name);
   const [preset, setPreset] = useState(presetFor(person.contact_interval));
-  const [amount, setAmount] = useState(String(person.contact_interval?.amount || 1));
-  const [unit, setUnit] = useState(person.contact_interval?.unit || 'days');
+  const [draft, setDraft] = useState(() => initialSchedule(person.contact_interval));
+  const [edited, setEdited] = useState(false);
   const [avatar, setAvatar] = useState(person.avatar || null);
   const picker = useAvatarPicker();
   const { photo, setPhoto, reading } = picker;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const custom = preset === 'custom';
-  const validInterval = !custom || (/^[1-9]\d*$/.test(amount) && Number(amount) <= limits[unit]);
   const selected = intervals[Number(preset)];
-  const interval = custom ? { amount: Number(amount), unit } :
+  const interval = custom ? (edited ? scheduleInterval(draft) : person.contact_interval) :
     selected ? { amount: selected[1], unit: selected[2] } : null;
-  const { due, color } = contactStatus(person.last_point_at, validInterval ? interval : null);
+  const validInterval = !custom || Boolean(interval);
+  const { due, color, finished } = contactStatus(person.last_point_at, interval);
   const changes = {};
   if (name.trim() !== person.name) changes.name = name.trim();
   if (avatar !== (person.avatar || null)) changes.avatar = avatar;
-  if (interval?.amount !== person.contact_interval?.amount || interval?.unit !== person.contact_interval?.unit) {
+  if (JSON.stringify(interval) !== JSON.stringify(person.contact_interval || null)) {
     changes.contact_interval = interval;
   }
   const changed = Object.keys(changes).length > 0;
@@ -84,25 +85,23 @@ export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
           <AvatarPicker avatar={avatar} picker={picker} disabled={saving} onRemove={() => setAvatar(null)} />
           <div className="space-y-2">
             <label htmlFor="contact-interval" className="block text-sm font-semibold">Частота общения</label>
-            <select id="contact-interval" value={preset} className={fieldStyle} disabled={saving} onChange={(event) => setPreset(event.target.value)}>
+            <select id="contact-interval" value={preset} className={fieldStyle} disabled={saving} onChange={(event) => {
+              setPreset(event.target.value);
+              setEdited(true);
+            }}>
               <option value="off">Не задана</option>
               {intervals.map(([title], index) => <option key={title} value={index}>{title}</option>)}
               <option value="custom">Свой интервал</option>
             </select>
-            {custom && (
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-2">
-                <Input type="number" inputMode="numeric" min={1} max={limits[unit]} step={1} required value={amount}
-                  className="h-11 text-base md:text-base" aria-label="Количество" onChange={(event) => setAmount(event.target.value)} disabled={saving} />
-                <select value={unit} className={fieldStyle} aria-label="Единица времени" onChange={(event) => setUnit(event.target.value)} disabled={saving}>
-                  {Object.entries(units).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-                </select>
-              </div>
-            )}
-            {!validInterval && <p className="text-sm text-destructive">Укажите целое число от 1 до {limits[unit]}.</p>}
+            {custom && <ContactScheduleFields draft={draft} disabled={saving} onChange={(value) => {
+              setDraft(value);
+              setEdited(true);
+            }} />}
+            {!validInterval && <p className="text-sm text-destructive">Проверьте интервал, дни и дату окончания.</p>}
             {due && <p role="status" className="text-sm text-muted-foreground">
-              {color === 'red' ? 'Просрочено' : color === 'yellow' ? 'Срок близко' : 'Вовремя'} · {due.toLocaleDateString('ru-RU')}
+              {color === 'red' ? 'Просрочено' : color === 'yellow' ? 'Срок близко' : color === 'green' ? 'Вовремя' : 'Следующая дата'} · {due.toLocaleDateString('ru-RU')}
             </p>}
-            {validInterval && interval && !due && <p className="text-sm text-muted-foreground">Пока нет тезисов</p>}
+            {validInterval && interval && !due && <p className="text-sm text-muted-foreground">{finished ? 'Расписание завершено' : 'Пока нет тезисов'}</p>}
           </div>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           {onOpenCard && (

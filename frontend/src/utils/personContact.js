@@ -1,3 +1,5 @@
+import { RRule, Weekday } from 'rrule';
+
 export const intervals = [
   ['Раз в неделю', 1, 'weeks'],
   ['Раз в две недели', 2, 'weeks'],
@@ -12,7 +14,59 @@ export const limits = { days: 3650, weeks: 520, months: 120, years: 10 };
 // Compare local calendar dates, not elapsed hours across a daylight-saving change.
 const day = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
 
+export const localDate = (date) => new Date(day(date) * 86400000).toISOString().slice(0, 10);
+
+const fromUTC = (date) => new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12);
+
+export function calendarRule({ amount, unit, schedule }) {
+  const start = new Date(`${schedule.start}T00:00:00Z`);
+  const options = {
+    freq: { days: RRule.DAILY, weeks: RRule.WEEKLY, months: RRule.MONTHLY, years: RRule.YEARLY }[unit],
+    interval: amount,
+    dtstart: start,
+    wkst: RRule.MO,
+  };
+  if (schedule.until) options.until = new Date(`${schedule.until}T00:00:00Z`);
+  if (schedule.count) options.count = schedule.count;
+  if (unit === 'weeks') options.byweekday = schedule.weekdays;
+  if (unit === 'months') {
+    const weekday = (start.getUTCDay() + 6) % 7;
+    if (schedule.month_mode === 'last_day') options.bymonthday = -1;
+    if (schedule.month_mode === 'dates') options.bymonthday = schedule.month_days;
+    if (schedule.month_mode === 'weekday' || schedule.month_mode === 'last_weekday') {
+      const ordinal = schedule.month_mode === 'last_weekday' ? -1 : Math.ceil(start.getUTCDate() / 7);
+      options.byweekday = new Weekday(weekday, ordinal);
+    }
+  }
+  return new RRule(options);
+}
+
+const stateAt = (start, due, today) => {
+  const remaining = day(due) - day(today);
+  const near = (day(due) - day(start)) * 0.2;
+  const color = remaining < 0 ? 'red' : remaining <= near ? 'yellow' : 'green';
+  return { color, due };
+};
+
+function calendarStatus(lastPoint, interval, today) {
+  const rule = calendarRule(interval);
+  const current = new Date(day(today) * 86400000);
+  const last = lastPoint ? new Date(lastPoint) : null;
+  const hasPoint = last && !Number.isNaN(last.getTime());
+  const reference = hasPoint ? new Date(day(last) * 86400000) : current;
+  const next = rule.after(reference, !hasPoint);
+  if (!next || (interval.schedule.until && localDate(today) > interval.schedule.until) ||
+    (interval.schedule.count && next < current && !rule.after(current, true))) {
+    return { color: 'neutral', due: null, finished: true };
+  }
+  const due = fromUTC(next);
+  if (!hasPoint) return { color: 'neutral', due };
+  const start = fromUTC(rule.options.dtstart);
+  return stateAt(last < start ? start : last, due, today);
+}
+
 export function contactStatus(lastPoint, interval, today = new Date()) {
+  if (interval?.schedule) return calendarStatus(lastPoint, interval, today);
   const start = new Date(lastPoint);
   if (!interval || !lastPoint || Number.isNaN(start.getTime())) return { color: 'neutral', due: null };
   const { unit, amount } = interval;
@@ -25,10 +79,7 @@ export function contactStatus(lastPoint, interval, today = new Date()) {
     const lastDay = new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate();
     due.setDate(Math.min(start.getDate(), lastDay));
   }
-  const remaining = day(due) - day(today);
-  const near = (day(due) - day(start)) * 0.2;
-  const color = remaining < 0 ? 'red' : remaining <= near ? 'yellow' : 'green';
-  return { color, due };
+  return stateAt(start, due, today);
 }
 
 export async function loadAvatarPhoto(file) {

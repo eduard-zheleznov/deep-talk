@@ -20,7 +20,7 @@ const colors = {
   yellow: 'bg-amber-50 text-amber-700 border-amber-400',
   red: 'bg-red-50 text-red-700 border-red-500',
 };
-const statuses = { neutral: '', green: 'Вовремя', yellow: 'Срок близко', red: 'Просрочено' };
+const statuses = { neutral: 'Следующая дата', green: 'Вовремя', yellow: 'Срок близко', red: 'Просрочено' };
 
 const formatDate = (value) => {
   if (!value) return 'Пока нет тезисов';

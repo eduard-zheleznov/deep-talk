@@ -119,7 +119,7 @@ def test_contact_settings_are_optional_and_bounded():
     assert PersonSettingsUpdate(name="Мама").model_dump(exclude_unset=True) == {"name": "Мама"}
     for unit, amount in [("days", 1), ("weeks", 2), ("months", 6), ("years", 1)]:
         interval = {"unit": unit, "amount": amount}
-        assert PersonSettingsUpdate(contact_interval=interval).model_dump()["contact_interval"] == interval
+        assert PersonSettingsUpdate(contact_interval=interval).model_dump(mode="json", exclude_unset=True)["contact_interval"] == interval
     for invalid in [{"amount": 0, "unit": "days"}, {"amount": 1, "unit": "hours"},
                     {"amount": 1000, "unit": "years"}, {"amount": 1.5, "unit": "months"}]:
         with pytest.raises(ValidationError):
@@ -139,6 +139,24 @@ def test_profile_avatar_is_optional_and_uses_the_same_validation():
     for invalid in ["https://example.org/1.jpg", "data:image/svg+xml;base64,abc", "data:image/jpeg;base64,abcd"]:
         with pytest.raises(ValidationError):
             UserUpdate(avatar_url=invalid)
+
+
+def test_contact_schedule_serializes_calendar_days_and_checks_end_conditions():
+    from models import PersonSettingsUpdate
+    from pydantic import ValidationError
+
+    schedule = {"start": "2026-12-29", "weekdays": [0, 2, 4], "until": "2027-01-01"}
+    interval = {"unit": "weeks", "amount": 1, "schedule": schedule}
+    data = PersonSettingsUpdate(contact_interval=interval)
+    assert data.model_dump(mode="json", exclude_unset=True)["contact_interval"] == interval
+    for change in [{"weekdays": []}, {"weekdays": [0, 0]}, {"weekdays": [7]},
+                   {"until": "2026-12-24"}, {"count": 3}, {"month_mode": "date"}]:
+        with pytest.raises(ValidationError):
+            PersonSettingsUpdate(contact_interval={**interval, "schedule": {**schedule, **change}})
+    monthly = {"unit": "months", "amount": 1, "schedule": {
+        "start": "2026-12-29", "month_mode": "dates", "month_days": [1, 15], "count": 12,
+    }}
+    assert PersonSettingsUpdate(contact_interval=monthly).model_dump(mode="json", exclude_unset=True)["contact_interval"] == monthly
 
 
 def test_topics_are_trimmed_deduplicated_and_blank_items_removed():

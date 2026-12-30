@@ -778,7 +778,7 @@ async def update_person(
     current_user: UserInDB = Depends(get_current_user),
 ):
     original = await owned_person_or_404(person_id, current_user.id)
-    updates = person_data.model_dump(exclude_unset=True)
+    updates = person_data.model_dump(mode="json", exclude_unset=True)
     shared = current_user.person_categories
     share_ids = set(updates.pop("share_category_ids", []))
     if share_ids and "template_sections" not in updates:

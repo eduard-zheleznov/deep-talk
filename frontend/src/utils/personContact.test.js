@@ -20,3 +20,31 @@ test('calendar months and years clamp to the end of the target month', () => {
   expect(contactStatus(date(2024, 2, 29), { amount: 1, unit: 'years' }).due).toEqual(date(2025, 2, 28));
   expect(contactStatus(date(2026, 12, 29), { amount: 2, unit: 'weeks' }).due).toEqual(date(2027, 1, 12));
 });
+
+test('weekly rules use selected weekdays, the start week and the end date', () => {
+  const schedule = { start: '2026-12-28', weekdays: [0, 2, 4], until: '2027-01-01' };
+  const interval = { ...week, schedule };
+  expect(contactStatus(date(2026, 12, 28), interval, date(2026, 12, 29)).due).toEqual(date(2026, 12, 30));
+  expect(contactStatus(date(2026, 12, 30), interval, date(2027, 1, 1)).color).toBe('yellow');
+  expect(contactStatus(date(2026, 12, 30), interval, date(2027, 1, 2)).finished).toBe(true);
+  expect(contactStatus(null, interval, date(2026, 12, 29)).due).toEqual(date(2026, 12, 30));
+  const everyOtherWeek = { ...interval, amount: 2, schedule: { ...schedule, until: undefined } };
+  expect(contactStatus(date(2027, 1, 1), everyOtherWeek, date(2027, 1, 2)).due).toEqual(date(2027, 1, 11));
+});
+
+test('monthly rules support multiple days, ordinal weekdays and last days', () => {
+  const next = (month_mode, month_days) => contactStatus(date(2026, 12, 29), {
+    amount: 1, unit: 'months', schedule: { start: '2026-12-29', month_mode, month_days },
+  }, date(2026, 12, 30)).due;
+  expect(next('dates', [1, 15])).toEqual(date(2027, 1, 1));
+  expect(next('last_day')).toEqual(date(2026, 12, 31));
+  expect(next('last_weekday')).toEqual(date(2027, 1, 26));
+  expect(next('date')).toEqual(date(2027, 1, 29));
+});
+
+test('the final occurrence is included and the rule ends after its configured count', () => {
+  const interval = { ...week, schedule: { start: '2026-12-28', weekdays: [0, 2, 4], count: 2 } };
+  expect(contactStatus(date(2026, 12, 28), interval, date(2026, 12, 30)).due).toEqual(date(2026, 12, 30));
+  expect(contactStatus(date(2026, 12, 28), interval, date(2026, 12, 31)).finished).toBe(true);
+  expect(contactStatus(date(2026, 12, 30), interval, date(2026, 12, 30)).finished).toBe(true);
+});

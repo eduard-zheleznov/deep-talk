@@ -2,7 +2,7 @@ from pydantic import AfterValidator, BaseModel, EmailStr, Field, model_validator
 from typing import Annotated, Optional, List, Dict, Any, Literal
 from base64 import b64decode
 from binascii import Error as Base64Error
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 
 class QuestionStatus(str, Enum):
@@ -140,14 +140,41 @@ class PersonTemplateSection(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=80)
 
+class ContactSchedule(BaseModel):
+    start: date
+    weekdays: List[Annotated[int, Field(strict=True, ge=0, le=6)]] = Field(default_factory=list, max_length=7)
+    month_mode: Optional[Literal["date", "weekday", "last_weekday", "last_day", "dates"]] = None
+    month_days: List[Annotated[int, Field(strict=True, ge=1, le=31)]] = Field(default_factory=list, max_length=31)
+    until: Optional[date] = None
+    count: Optional[int] = Field(default=None, strict=True, ge=1, le=730)
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if not 1900 <= self.start.year <= 2100 or (self.until and self.until < self.start):
+            raise ValueError("Проверьте даты начала и окончания")
+        if self.until and self.count:
+            raise ValueError("Укажите дату или число повторений")
+        if len(set(self.weekdays)) != len(self.weekdays) or len(set(self.month_days)) != len(self.month_days):
+            raise ValueError("Дни не должны повторяться")
+        if bool(self.month_days) != (self.month_mode == "dates"):
+            raise ValueError("Укажите числа месяца")
+        return self
+
+
 class ContactInterval(BaseModel):
     amount: int = Field(strict=True, ge=1, le=3650)
     unit: Literal["days", "weeks", "months", "years"]
+    schedule: Optional[ContactSchedule] = None
 
     @model_validator(mode="after")
     def validate_length(self):
         if self.amount > {"days": 3650, "weeks": 520, "months": 120, "years": 10}[self.unit]:
             raise ValueError("Слишком большой интервал общения")
+        if self.schedule:
+            if bool(self.schedule.weekdays) != (self.unit == "weeks"):
+                raise ValueError("Проверьте дни недели")
+            if bool(self.schedule.month_mode) != (self.unit == "months"):
+                raise ValueError("Проверьте правило для месяца")
         return self
 
 
