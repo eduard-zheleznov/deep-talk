@@ -26,10 +26,10 @@ export const BottomNav = () => {
               key={path}
               type="button"
               onClick={() => navigate(path)}
-              className={`flex min-w-0 flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`m-1 flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground ${active ? 'bg-[#2d6597] text-white dark:bg-[#94c6f2] dark:text-[#112c45]' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
               aria-current={active ? 'page' : undefined}
             >
-              <Icon className="h-5 w-5" strokeWidth={active ? 2.4 : 1.9} />
+              <Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 1.9} aria-hidden="true" />
               <span>{label}</span>
             </button>
           );
