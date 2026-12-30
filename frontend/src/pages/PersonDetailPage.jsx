@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, ChevronUp, Plus, Pencil, Settings, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronUp, Plus, Pencil, Settings, Trash2, UserRound, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { AppHeader } from '../components/AppHeader';
@@ -12,7 +12,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { PersonDeleteDialog } from '../components/PersonDeleteDialog';
 import { toast } from 'sonner';
-import { CARD_ID, cardTemplate, changeSection, isSummary, personCard } from '../utils/personCard';
+import { CARD_ID, appendCategory, cardTemplate, changeSection, isSummary, moveCategory, personCard } from '../utils/personCard';
 
 const makeId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const draftKey = (userId, personId, entryId) => `pro_people_note_draft_v1:${userId}:${personId}:${entryId}`;
@@ -88,6 +88,14 @@ const PersonDetailPage = () => {
   const [topicsSaving, setTopicsSaving] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateDraft, setTemplateDraft] = useState([]);
+  const [addedCategory, setAddedCategory] = useState(null);
+  const addedInput = useRef(null);
+  useLayoutEffect(() => {
+    if (!addedCategory) return;
+    addedInput.current?.scrollIntoView({ block: 'center' });
+    addedInput.current?.focus({ preventScroll: true });
+    setAddedCategory(null);
+  }, [addedCategory]);
   const [templateSaving, setTemplateSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deletePersonOpen, setDeletePersonOpen] = useState(false);
@@ -171,7 +179,7 @@ const PersonDetailPage = () => {
           return draft?.sections ? { ...entry, sections: draft.sections, updated_at: draft.updated_at ?? null } : entry;
         });
         const recovered = entries.filter((entry, index) => entry.sections !== combined[index].sections);
-        const next = { ...loaded, template_sections: cardTemplate(loaded.template_sections), entries };
+        const next = { ...loaded, template_sections: cardTemplate(loaded.template_sections, loaded.categories_ordered), entries };
         if (!active) return;
         setCurrentPerson(next);
         setFailedEntryIds(new Set(recovered.map((entry) => entry.id)));
@@ -258,15 +266,20 @@ const PersonDetailPage = () => {
   };
 
   const saveTemplate = async () => {
-    const sections = templateDraft.map((section) => ({ ...section, label: section.label.trim() })).filter((section) => section.label);
-    if (!sections.length) { toast.error('Оставьте хотя бы один раздел шаблона'); return; }
+    const sections = templateDraft.map(({ id, label }) => ({ id, label: label.trim() }));
+    if (sections.some(({ label }) => !label)) { toast.error('Укажите название каждой категории'); return; }
+    if (new Set(sections.map(({ label }) => label.toLowerCase())).size !== sections.length) {
+      toast.error('Названия категорий не должны повторяться');
+      return;
+    }
+    const shareIds = templateDraft.filter(({ scope }) => scope === 'all').map(({ id }) => id);
     setTemplateSaving(true);
     try {
-      const updated = await api.updatePerson(personId, { template_sections: sections });
+      const updated = await api.updatePerson(personId, { template_sections: sections, share_category_ids: shareIds });
       applySettings(updated);
       setTemplateOpen(false);
-      toast.success('Сферы обновлены');
-    } catch (error) { toast.error(error.message || 'Не удалось сохранить шаблон'); }
+      toast.success('Категории обновлены');
+    } catch (error) { toast.error(error.message || 'Не удалось сохранить категории'); }
     finally { setTemplateSaving(false); }
   };
 
@@ -404,26 +417,45 @@ const PersonDetailPage = () => {
           </div>
         </article>
 
-        <Button type="button" variant="outline" className="mt-6 w-full" onClick={() => { setTemplateDraft(person.template_sections.map((item) => ({ ...item }))); setTemplateOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Настроить сферы</Button>
+        <Button type="button" variant="outline" className="mt-6 w-full" onClick={() => { setTemplateDraft(person.template_sections.map((item) => ({ ...item }))); setTemplateOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Настроить категории</Button>
       </main>
       <BottomNav />
 
       <Dialog open={templateOpen} onOpenChange={setTemplateOpen}>
-        <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-lg overflow-y-auto top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
-          <DialogHeader><DialogTitle>Сферы карточки</DialogTitle><DialogDescription>Сферы с тезисами сохраняются в карточке.</DialogDescription></DialogHeader>
-          <div className="space-y-2">
+        <DialogContent className="flex max-h-[calc(100dvh-1rem)] max-w-lg flex-col gap-3 p-4 sm:p-6 top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
+          <DialogHeader><DialogTitle>Категории</DialogTitle><DialogDescription className="break-words">{person.name}</DialogDescription></DialogHeader>
+          <div className="min-h-0 space-y-2 overflow-y-auto">
             {templateDraft.map((section, index) => (
-              <div key={section.id} className="flex items-center gap-2">
-                <Input value={section.label} maxLength={80} aria-label={`Раздел шаблона ${index + 1}`}
-                  onChange={(event) => setTemplateDraft((items) => items.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
-                {!isSummary(section) && section.id !== 'other' && (
-                  <Button type="button" variant="ghost" size="icon" aria-label={`Удалить раздел ${section.label || index + 1}`} onClick={() => setTemplateDraft((items) => items.filter((_, i) => i !== index))}><X className="h-4 w-4" /></Button>
-                )}
+              <div key={section.id} className="space-y-2">
+                <div className="flex items-center gap-1">
+                  <Input ref={section.id === addedCategory ? addedInput : undefined} value={section.label} maxLength={80} aria-label={`Категория ${index + 1}`} placeholder="Название категории"
+                    className="min-w-0 flex-1 text-base md:text-base" disabled={templateSaving}
+                    onChange={(event) => setTemplateDraft((items) => items.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
+                  <Button type="button" variant="ghost" size="icon" className="shrink-0" title="Выше" aria-label={`Выше: ${section.label || index + 1}`}
+                    disabled={!index || templateSaving} onClick={() => setTemplateDraft((items) => moveCategory(items, index, -1))}><ArrowUp className="h-4 w-4" /></Button>
+                  <Button type="button" variant="ghost" size="icon" className="shrink-0" title="Ниже" aria-label={`Ниже: ${section.label || index + 1}`}
+                    disabled={index === templateDraft.length - 1 || templateSaving} onClick={() => setTemplateDraft((items) => moveCategory(items, index, 1))}><ArrowDown className="h-4 w-4" /></Button>
+                  <Button type="button" variant="ghost" size="icon" className="shrink-0" title="Удалить категорию" aria-label={`Удалить категорию ${section.label || index + 1}`}
+                    disabled={templateSaving || isSummary(section) || section.id === 'other' || person.shared_category_ids?.includes(section.id) ||
+                      person.entries.some((entry) => entry.sections.some((item) => item.id === section.id && item.points.length))}
+                    onClick={() => setTemplateDraft((items) => items.filter((_, i) => i !== index))}><X className="h-4 w-4" /></Button>
+                </div>
+                {section.scope && <select aria-label="Для кого добавить категорию" value={section.scope}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-base" disabled={templateSaving}
+                  onChange={(event) => setTemplateDraft((items) => items.map((item, i) => i === index ? { ...item, scope: event.target.value } : item))}>
+                  <option value="person">Только для этого человека</option>
+                  <option value="all">Для всех людей</option>
+                </select>}
               </div>
             ))}
-            <Button type="button" variant="outline" size="sm" disabled={templateDraft.length >= 30} onClick={() => setTemplateDraft((items) => cardTemplate([...items, { id: makeId(), label: '' }]))}><Plus className="mr-1.5 h-4 w-4" />Добавить раздел</Button>
           </div>
-          <DialogFooter><Button type="button" variant="ghost" onClick={() => setTemplateOpen(false)}>Отмена</Button><Button type="button" onClick={saveTemplate} disabled={templateSaving}>{templateSaving ? 'Сохраняем…' : 'Сохранить шаблон'}</Button></DialogFooter>
+          <Button type="button" variant="outline" size="sm" disabled={templateDraft.length >= 30 || templateSaving}
+            onClick={() => {
+              const id = makeId();
+              setAddedCategory(id);
+              setTemplateDraft((items) => appendCategory(items, id));
+            }}><Plus className="mr-1.5 h-4 w-4" />Добавить категорию</Button>
+          <DialogFooter><Button type="button" variant="ghost" onClick={() => setTemplateOpen(false)} disabled={templateSaving}>Отмена</Button><Button type="button" onClick={saveTemplate} disabled={templateSaving}>{templateSaving ? 'Сохраняем…' : 'Сохранить'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

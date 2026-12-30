@@ -51,6 +51,18 @@ def test_old_template_keeps_custom_sections_and_places_other_before_summary():
     assert server.card_template(result["template_sections"]) == result["template_sections"]
 
 
+def test_shared_categories_are_projected_without_rewriting_personal_order():
+    shared = [{"id": "music", "label": "Музыка"}]
+    personal = [{"id": "pets", "label": "Питомцы"}, *server.DEFAULT_PERSON_TEMPLATE]
+    first = server.public_person({"template_sections": personal, "categories_ordered": True}, shared)
+    second = server.public_person({}, shared)
+    assert first["template_sections"][0]["id"] == "pets"
+    assert not any(s["id"] == "pets" for s in second["template_sections"])
+    assert [s["id"] for s in second["template_sections"]][-3:] == ["music", "other", "summary"]
+    assert server.public_person({})["shared_category_ids"] == []
+    assert server.card_template(first["template_sections"], shared, True) == first["template_sections"]
+
+
 def test_point_creation_and_section_edit_dates_survive_a_round_trip():
     data = server.PersonEntryUpdate.model_validate({"sections": [{
         "id": "brightness", "label": "Яркость", "updated_at": "2026-12-27T10:00:00Z",

@@ -53,6 +53,7 @@ class UserLogin(BaseModel):
 
 class UserInDB(UserBase):
     id: str
+    person_categories: List[Dict[str, str]] = Field(default_factory=list)
     hashed_password: str
     secret_question: str
     hashed_secret_answer: str
@@ -154,6 +155,7 @@ class PersonSettingsUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     discussion_topics: Optional[List[str]] = Field(default=None, max_length=100)
     template_sections: Optional[List[PersonTemplateSection]] = Field(default=None, max_length=30)
+    share_category_ids: List[str] = Field(default_factory=list, max_length=30)
     contact_interval: Optional[ContactInterval] = None
     avatar: Optional[Avatar] = None
 

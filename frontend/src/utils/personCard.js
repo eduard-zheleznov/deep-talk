@@ -4,15 +4,30 @@ const isOther = (section) => section.id === 'other' || section.label.trim().toLo
 export const isSummary = (section) => section.id === 'summary' || section.label.trim().toLowerCase() === 'итоговое резюме';
 const rank = (section) => isSummary(section) ? 2 : isOther(section) ? 1 : 0;
 
-export function cardTemplate(template) {
+export function cardTemplate(template, ordered = false) {
   const sections = [...template];
   if (!sections.some(isOther)) sections.push({ id: 'other', label: 'Другое' });
   if (!sections.some(isSummary)) sections.push({ id: 'summary', label: 'Итоговое резюме' });
-  return sections.sort((a, b) => rank(a) - rank(b));
+  return ordered ? sections : sections.sort((a, b) => rank(a) - rank(b));
+}
+
+export function moveCategory(sections, index, step) {
+  const next = index + step;
+  if (index < 0 || index >= sections.length || next < 0 || next >= sections.length) return sections;
+  const moved = [...sections];
+  [moved[index], moved[next]] = [moved[next], moved[index]];
+  return moved;
+}
+
+export function appendCategory(sections, id) {
+  const index = sections.findIndex((item) => rank(item) > 0);
+  const next = [...sections];
+  next.splice(index < 0 ? next.length : index, 0, { id, label: '', scope: 'person' });
+  return next;
 }
 
 export function personCard(person) {
-  const sections = new Map(cardTemplate(person.template_sections).map((section) => [
+  const sections = new Map(cardTemplate(person.template_sections, person.categories_ordered).map((section) => [
     section.id, { ...section, points: [], updated_at: null },
   ]));
   // Keep the original entry and point IDs for editing old notes and recovering offline drafts.
@@ -35,7 +50,8 @@ export function personCard(person) {
   for (const section of sections.values()) {
     section.points.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }
-  return [...sections.values()].sort((a, b) => rank(a) - rank(b));
+  const items = [...sections.values()];
+  return person.categories_ordered ? items : items.sort((a, b) => rank(a) - rank(b));
 }
 
 export function changeSection(entry, section, change, now) {

@@ -642,7 +642,7 @@ async def update_profile(
 
 # ==================== PRIVATE PEOPLE NOTES ====================
 
-def card_template(sections: list[dict]) -> list[dict]:
+def card_template(sections: list[dict], shared=(), ordered=False) -> list[dict]:
     # Old templates may lack "other" or already have a custom section with that label.
     template = list(sections)
     for default in DEFAULT_PERSON_TEMPLATE[-2:]:
@@ -653,12 +653,22 @@ def card_template(sections: list[dict]) -> list[dict]:
         if item["id"] == "summary" or item["label"].strip().casefold() == "итоговое резюме":
             return 2
         return 1 if item["id"] == "other" or item["label"].strip().casefold() == "другое" else 0
-    return sorted(template, key=order)
+    if not ordered:
+        template.sort(key=order)
+    for item in shared:
+        if any(current["id"] == item["id"] or current["label"].casefold() == item["label"].casefold()
+               for current in template):
+            continue
+        index = next((i for i, current in enumerate(template) if order(current)), len(template))
+        template.insert(index, item.copy())
+    return template
 
 
-def public_person(person: dict) -> dict:
+def public_person(person: dict, shared=()) -> dict:
     person = {key: value for key, value in person.items() if key not in {"_id", "owner_id"}}
-    person["template_sections"] = card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE))
+    person["template_sections"] = card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE),
+                                                shared, person.get("categories_ordered", False))
+    person["shared_category_ids"] = [item["id"] for item in shared]
     sections = [(entry, section) for entry in person.get("entries", []) for section in entry.get("sections", [])]
     points = [point.get("created_at") or entry["created_at"] for entry, section in sections
               for point in section.get("points", []) if point["text"].strip()]
@@ -734,7 +744,7 @@ async def owned_person_or_404(person_id: str, user_id: str) -> dict:
 async def list_people(current_user: UserInDB = Depends(get_current_user)):
     people = await people_collection.find({"owner_id": current_user.id}).to_list(500)
     people.sort(key=lambda person: person.get("updated_at", ""), reverse=True)
-    return [public_person(person) for person in people]
+    return [public_person(person, current_user.person_categories) for person in people]
 
 @api_router.post("/people")
 async def create_person(
@@ -755,11 +765,11 @@ async def create_person(
     if not person["name"]:
         raise HTTPException(status_code=422, detail="Укажите имя")
     await people_collection.insert_one(person)
-    return public_person(person)
+    return public_person(person, current_user.person_categories)
 
 @api_router.get("/people/{person_id}")
 async def get_person(person_id: str, current_user: UserInDB = Depends(get_current_user)):
-    return public_person(await owned_person_or_404(person_id, current_user.id))
+    return public_person(await owned_person_or_404(person_id, current_user.id), current_user.person_categories)
 
 @api_router.put("/people/{person_id}")
 async def update_person(
@@ -767,8 +777,12 @@ async def update_person(
     person_data: PersonSettingsUpdate,
     current_user: UserInDB = Depends(get_current_user),
 ):
-    await owned_person_or_404(person_id, current_user.id)
+    original = await owned_person_or_404(person_id, current_user.id)
     updates = person_data.model_dump(exclude_unset=True)
+    shared = current_user.person_categories
+    share_ids = set(updates.pop("share_category_ids", []))
+    if share_ids and "template_sections" not in updates:
+        raise HTTPException(status_code=422, detail="Укажите категории для добавления")
     if any(value is None for key, value in updates.items() if key in {"discussion_topics", "template_sections"}):
         raise HTTPException(status_code=422, detail="Переданы некорректные настройки человека")
     if "name" in updates:
@@ -778,14 +792,37 @@ async def update_person(
     if "discussion_topics" in updates:
         updates["discussion_topics"] = normalize_topics(updates["discussion_topics"])
     if "template_sections" in updates:
-        updates["template_sections"] = card_template(normalize_template(updates["template_sections"]))
-        if len(updates["template_sections"]) > 30:
-            raise HTTPException(status_code=422, detail="В карточке может быть не больше 30 сфер")
+        template = card_template(normalize_template(updates["template_sections"]), ordered=True)
+        names = [item["label"].casefold() for item in template]
+        if len(set(names)) != len(names):
+            raise HTTPException(status_code=422, detail="Названия категорий не должны повторяться")
+        previous = public_person(original, shared)["template_sections"]
+        new = [item for item in template if item["id"] in share_ids]
+        if len(new) != len(share_ids) or share_ids.intersection(item["id"] for item in previous):
+            raise HTTPException(status_code=422, detail="Для всех можно добавить только новые категории")
+        if len(template) > 30:
+            raise HTTPException(status_code=422, detail="В карточке может быть не больше 30 категорий")
+        if new:
+            others = await people_collection.find({"owner_id": current_user.id}, {"template_sections": 1}).to_list(None)
+            for other in others:
+                if len(card_template(other.get("template_sections", DEFAULT_PERSON_TEMPLATE), shared + new)) > 30:
+                    raise HTTPException(status_code=422, detail="В одной из карточек уже достигнут лимит категорий")
+            if len(card_template(DEFAULT_PERSON_TEMPLATE, shared + new)) > 30:
+                raise HTTPException(status_code=422, detail="Достигнут лимит общих категорий")
+            result = await users_collection.update_one(
+                {"id": current_user.id, "person_categories": shared if shared else {"$in": [None, []]}},
+                {"$push": {"person_categories": {"$each": new}}},
+            )
+            if not result.matched_count:
+                raise HTTPException(status_code=409, detail="Общие категории изменились. Обновите карточку.")
+            shared = shared + new
+        updates["template_sections"] = template
+        updates["categories_ordered"] = True
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     await people_collection.update_one(
         {"id": person_id, "owner_id": current_user.id}, {"$set": updates}
     )
-    return public_person(await owned_person_or_404(person_id, current_user.id))
+    return public_person(await owned_person_or_404(person_id, current_user.id), shared)
 
 @api_router.delete("/people/{person_id}")
 async def delete_person(person_id: str, current_user: UserInDB = Depends(get_current_user)):
@@ -817,7 +854,8 @@ async def create_person_entry(
         "created_at": now,
         "sections": [
             {"id": item["id"], "label": item["label"], "points": []}
-            for item in card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE))
+            for item in card_template(person.get("template_sections", DEFAULT_PERSON_TEMPLATE),
+                                      getattr(current_user, "person_categories", []), person.get("categories_ordered", False))
         ],
     }
     result = await people_collection.update_one(
