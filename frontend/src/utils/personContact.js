@@ -11,6 +11,34 @@ export const intervals = [
 ];
 export const limits = { days: 3650, weeks: 520, months: 120, years: 10 };
 
+const plural = new Intl.PluralRules('ru');
+const units = {
+  days: ['день', 'дня', 'дней'],
+  weeks: ['неделю', 'недели', 'недель'],
+  months: ['месяц', 'месяца', 'месяцев'],
+  years: ['год', 'года', 'лет'],
+};
+
+export function intervalUnit(amount, unit) {
+  const category = plural.select(Number(amount));
+  return units[unit][category === 'one' ? 0 : category === 'few' ? 1 : 2];
+}
+
+export function repeatLabel(amount, unit) {
+  const number = Number(amount);
+  if (!Number.isInteger(number) || number < 1 || number > limits[unit]) return 'Повторять';
+  const name = intervalUnit(number, unit);
+  if (number === 1) return `Повторять ${unit === 'weeks' ? 'каждую' : 'каждый'} ${name}`;
+  const prefix = plural.select(number) === 'one' ? 'раз в' : 'каждые';
+  return `Повторять ${prefix} ${number} ${name}`;
+}
+
+export function weeklyLabel(amount, count) {
+  if (!count) return 'Выберите дни недели';
+  const times = count === 1 ? '1 раз' : `${count} ${plural.select(count) === 'few' ? 'раза' : 'раз'}`;
+  return Number(amount) === 1 ? `${times} в неделю` : `${times} в каждую такую неделю`;
+}
+
 // Compare local calendar dates, not elapsed hours across a daylight-saving change.
 const day = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
 

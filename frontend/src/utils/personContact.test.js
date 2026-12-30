@@ -1,7 +1,22 @@
-import { contactStatus } from './personContact';
+import { contactStatus, repeatLabel, weeklyLabel } from './personContact';
 
 const date = (y, m, d) => new Date(y, m - 1, d, 12);
 const week = { amount: 1, unit: 'weeks' };
+
+test.each([
+  [1, 'weeks', 'каждую неделю'], [2, 'weeks', 'каждые 2 недели'],
+  [3, 'days', 'каждые 3 дня'], [11, 'days', 'каждые 11 дней'],
+  [21, 'days', 'раз в 21 день'], [24, 'months', 'каждые 24 месяца'],
+  [5, 'years', 'каждые 5 лет'],
+])('repeat label: %i %s', (amount, unit, expected) => {
+  expect(repeatLabel(amount, unit)).toEqual('Повторять ' + expected);
+});
+
+test('the selected weekdays determine the number of contacts, not the interval', () => {
+  expect(weeklyLabel(1, 2)).toEqual('2 раза в неделю');
+  expect(weeklyLabel(2, 6)).toEqual('6 раз в каждую такую неделю');
+  expect(weeklyLabel(1, 0)).toEqual('Выберите дни недели');
+});
 
 test('unconfigured or empty contacts never look overdue', () => {
   expect(contactStatus(null, week).color).toBe('neutral');

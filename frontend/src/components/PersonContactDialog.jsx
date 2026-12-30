@@ -18,7 +18,7 @@ const presetFor = (value) => {
 export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
   const [name, setName] = useState(person.name);
   const [preset, setPreset] = useState(presetFor(person.contact_interval));
-  const [draft, setDraft] = useState(() => initialSchedule(person.contact_interval));
+  const [draft, setDraft] = useState(() => initialSchedule(person.contact_interval, person.last_point_at));
   const [edited, setEdited] = useState(false);
   const [avatar, setAvatar] = useState(person.avatar || null);
   const picker = useAvatarPicker();
@@ -67,7 +67,7 @@ export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="grid-cols-1 max-h-[calc(100dvh-1rem)] max-w-md overflow-y-auto p-4 sm:p-6 top-[max(0.5rem,env(safe-area-inset-top))] translate-y-0 sm:top-1/2 sm:-translate-y-1/2">
-        <DialogHeader className="relative min-h-9 justify-center">
+        <DialogHeader className="sticky -top-4 z-10 -my-2 min-h-9 justify-center bg-background py-2 sm:-top-6">
           <DialogTitle className="px-9 leading-snug sm:pl-0">{photo ? 'Фото для аватара' : 'Настройки человека'}</DialogTitle>
           <DialogDescription className="sr-only">{photo ? 'Выбор фрагмента фото' : 'Имя, фото и частота общения'}</DialogDescription>
           <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 !mt-0"
@@ -87,6 +87,7 @@ export function PersonContactDialog({ person, onSave, onClose, onOpenCard }) {
             <label htmlFor="contact-interval" className="block text-sm font-semibold">Частота общения</label>
             <select id="contact-interval" value={preset} className={fieldStyle} disabled={saving} onChange={(event) => {
               setPreset(event.target.value);
+              if (event.target.value === 'custom') setDraft({ ...draft, relative: false });
               setEdited(true);
             }}>
               <option value="off">Не задана</option>
