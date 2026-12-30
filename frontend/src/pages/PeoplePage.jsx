@@ -96,7 +96,7 @@ const PeoplePage = () => {
   return (
     <div className="min-h-screen bg-muted/25 pb-24">
       <div className="sticky top-0 z-30 bg-background">
-        <AppHeader onTitleClick={() => navigate('/groups')} />
+        <AppHeader inline onTitleClick={() => navigate('/groups')} />
         <div className="flex justify-center py-2">
           <h1 className="sr-only">Люди</h1>
           <Button type="button" onClick={() => setCreateOpen(true)} className="h-11 shrink-0 rounded-xl px-4">
@@ -104,7 +104,7 @@ const PeoplePage = () => {
           </Button>
         </div>
       </div>
-      <main className="mx-auto max-w-2xl px-4 pt-2">
+      <main className="mx-auto max-w-2xl px-4">
         <section aria-label="Список людей" aria-live="polite">
           {loading ? (
             <div className="py-16 text-center text-sm text-muted-foreground">Загрузка…</div>
